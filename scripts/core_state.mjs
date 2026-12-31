@@ -62,7 +62,9 @@ export const DEFAULT_STATE = Object.freeze({
   anchorRole: 'system',
   showInlineBadge: true,
   cdpCleanerEnabled: true,
+  autoMitigate: true,
   forceReanchorSeq: 0,
+  lastMitigation: null,
 });
 
 function getDataDirPointerFile(env = process.env) {
@@ -163,8 +165,26 @@ export function normalizeState(raw = {}) {
     typeof src.cdpCleanerEnabled === 'boolean'
       ? src.cdpCleanerEnabled
       : DEFAULT_STATE.cdpCleanerEnabled;
+  const autoMitigate =
+    typeof src.autoMitigate === 'boolean' ? src.autoMitigate : DEFAULT_STATE.autoMitigate;
   const seqNum = Number(src.forceReanchorSeq);
   const forceReanchorSeq = Number.isInteger(seqNum) && seqNum >= 0 ? seqNum : 0;
+
+  let lastMitigation = null;
+  if (
+    src.lastMitigation &&
+    typeof src.lastMitigation === 'object' &&
+    typeof src.lastMitigation.actionSummary === 'string' &&
+    src.lastMitigation.actionSummary.trim()
+  ) {
+    lastMitigation = {
+      seq: Number(src.lastMitigation.seq || 0),
+      stepKey: String(src.lastMitigation.stepKey || '').slice(0, 96),
+      signal: String(src.lastMitigation.signal || '').slice(0, 40),
+      actionSummary: src.lastMitigation.actionSummary.trim().slice(0, 120),
+      at: Number(src.lastMitigation.at || 0),
+    };
+  }
 
   const modules = {};
   for (const key of MODULE_KEYS) {
@@ -182,7 +202,9 @@ export function normalizeState(raw = {}) {
     anchorRole,
     showInlineBadge,
     cdpCleanerEnabled,
+    autoMitigate,
     forceReanchorSeq,
+    lastMitigation,
   };
 }
 
@@ -478,6 +500,15 @@ export function buildBadgeText(state, flags = {}) {
     parts.push(`spacer:${state.spacerMode} ${state.delimiter}`);
   } else if (flags.isSpacerStop) {
     parts.push('spacer:off');
+  }
+  if (
+    state.profile !== 'tech' &&
+    state.lastMitigation &&
+    state.lastMitigation.actionSummary &&
+    state.lastMitigation.seq === state.forceReanchorSeq &&
+    Date.now() - Number(state.lastMitigation.at || 0) < 10 * 60 * 1000
+  ) {
+    parts.push(`\uD83D\uDEE1\uFE0F ${state.lastMitigation.actionSummary}`);
   }
   return parts.join(' | ');
 }

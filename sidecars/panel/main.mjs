@@ -4,8 +4,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { Response, SidecarApp } from 'sidecar_sdk';
-
-const execFileAsync = promisify(execFile);
 import {
   PLUGIN_ROOT,
   PROMPT_FILES,
@@ -19,7 +17,10 @@ import {
   saveState,
 } from '../../scripts/core_state.mjs';
 import { CdpCleanerDaemon } from './cdp_cleaner.mjs';
+import { RadarEngine, computeMitigationPlan } from './radar_engine.mjs';
+import { getRadarKeyStatus, saveRadarApiKey } from './radar_secret.mjs';
 
+const execFileAsync = promisify(execFile);
 const PANEL_DIR = path.dirname(fileURLToPath(import.meta.url));
 const NO_STORE_HEADERS = {
   'Cache-Control': 'no-store, no-cache, must-revalidate',
@@ -29,6 +30,11 @@ const app = new SidecarApp();
 const cdpDaemon = new CdpCleanerDaemon({
   getState: () => loadState(),
   pollIntervalMs: 3000,
+});
+const radarEngine = new RadarEngine({
+  onMitigated: async (nextState) => {
+    await cdpDaemon.syncNow(nextState.delimiter, nextState.cdpCleanerEnabled);
+  },
 });
 
 function readAsset(filename) {
@@ -54,6 +60,10 @@ function parseBody(data) {
   return {};
 }
 
+function getDefaultConvId() {
+  return String(app?.config?.conversationId || '').trim();
+}
+
 function buildStateSnapshot(stateInput) {
   const state = stateInput || loadState();
   const preview = assemblePromptPayload(state);
@@ -70,6 +80,8 @@ function buildStateSnapshot(stateInput) {
     },
     estimatedTokens: preview.estimatedTokens,
     cdp: cdpDaemon.getStatus(),
+    radar: radarEngine.getSnapshot(),
+    radarKey: getRadarKeyStatus(),
     dataDir: paths.dataDir,
     platform: process.platform,
   };
@@ -107,6 +119,13 @@ app.page('/styles.css', () => {
   });
 });
 
+app.page('/radar_ui.js', () => {
+  return new Response(readAsset('radar_ui.js'), {
+    contentType: 'application/javascript; charset=utf-8',
+    headers: NO_STORE_HEADERS,
+  });
+});
+
 app.page('/app.js', () => {
   return new Response(readAsset('app.js'), {
     contentType: 'application/javascript; charset=utf-8',
@@ -121,7 +140,10 @@ app.api(
     if (cdpDaemon.getStatus().portStatus === 'idle') {
       await cdpDaemon.syncNow(state.delimiter, state.cdpCleanerEnabled);
     }
-    return jsonResponse(buildStateSnapshot(state));
+    if (radarEngine.getSnapshot().updatedAt === 0) {
+      await radarEngine.refreshLive(getDefaultConvId());
+    }
+    return jsonResponse(buildStateSnapshot(loadState()));
   },
   'GET'
 );
@@ -232,5 +254,60 @@ app.api(
   'POST'
 );
 
+app.api(
+  '/api/radar/scan',
+  async (body) => {
+    try {
+      const payload = parseBody(body);
+      const convId = String(payload.conversationId || '').trim() || getDefaultConvId();
+      await radarEngine.refreshLive(convId);
+      return jsonResponse(buildStateSnapshot(loadState()));
+    } catch (err) {
+      return jsonResponse({ ok: false, error: err?.message || '雷达扫描失败' }, 500);
+    }
+  },
+  'POST'
+);
+
+app.api(
+  '/api/radar/key',
+  async (body) => {
+    try {
+      const payload = parseBody(body);
+      saveRadarApiKey(payload.apiKey ?? '');
+      await radarEngine.refreshLive(getDefaultConvId());
+      return jsonResponse(buildStateSnapshot(loadState()));
+    } catch (err) {
+      return jsonResponse({ ok: false, error: err?.message || 'API Key 保存失败' }, 400);
+    }
+  },
+  'POST'
+);
+
+app.api(
+  '/api/radar/mitigate',
+  async () => {
+    try {
+      const snap = radarEngine.getSnapshot();
+      const curr = loadState();
+      const plan = computeMitigationPlan(curr, snap);
+      if (!plan) {
+        return jsonResponse({ ok: false, error: '当前雷达状态无需执行对冲动作' }, 400);
+      }
+      const next = saveState((s) => plan.applyPatch(s));
+      await cdpDaemon.syncNow(next.delimiter, next.cdpCleanerEnabled);
+      return jsonResponse(buildStateSnapshot(next));
+    } catch (err) {
+      return jsonResponse({ ok: false, error: err?.message || '对冲执行失败' }, 500);
+    }
+  },
+  'POST'
+);
+
 cdpDaemon.start();
+const radarTimer = setInterval(() => {
+  void radarEngine.refreshLive(getDefaultConvId());
+}, 4000);
+radarTimer.unref?.();
+
 app.run();

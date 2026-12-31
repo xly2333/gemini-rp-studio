@@ -136,6 +136,10 @@ function renderSnapshot(snap) {
   el('previewBox').textContent = previewText;
   const charCount = preview.fullPreviewText ? preview.fullPreviewText.length : 0;
   el('previewStats').textContent = `${charCount} chars · ~${estimatedTokens} tokens`;
+
+  if (window.__rpStudioRadarUi) {
+    window.__rpStudioRadarUi.renderRadarSection(snap);
+  }
 }
 
 async function patchState(patch, toastText = '配置已保存') {
@@ -373,6 +377,15 @@ function bindEvents() {
       showToast(err.message, true);
     }
   });
+
+  if (window.__rpStudioRadarUi) {
+    window.__rpStudioRadarUi.bindRadarEvents({
+      apiCall,
+      patchState,
+      renderSnapshot,
+      showToast,
+    });
+  }
 }
 
 async function boot() {

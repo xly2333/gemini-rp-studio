@@ -317,6 +317,12 @@ function main() {
   });
 
   console.log(`\nSELFTEST PASSED: ${passed}/${passed} checks green.`);
+  const radarRes = spawnSync(
+    process.execPath,
+    [path.join(PLUGIN_ROOT, 'scripts', 'selftest_radar.mjs')],
+    { stdio: 'inherit' }
+  );
+  assert.equal(radarRes.status, 0, 'selftest_radar.mjs failed');
 }
 
 main();

@@ -1,7 +1,7 @@
 # Gemini RP Studio 交接与运维台账 (`HANDOFF.md`)
 
-> **最后更新**：2026-12-31 · **状态**：`v1.0.0` 全功能生产就绪，本地与宿主安装目录 100% 同步，远端仓库已公开上线。
-> **开发规范与防回归拦截表**：[`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md)（注：插件根目录禁放 `AGENTS.md` 以免触发 `agy plugin validate --strict` 警告） · **宿主底层契约**：[`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md)
+> **最后更新**：2026-12-31 · **状态**：`v1.1.0`（新增双层 `Injection Radar` 隐式注入与宿主风控雷达 + 全量一手调研归档），本地与宿主安装目录 100% 同步。
+> **文档导航**：[`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) · [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) · [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md) · [`docs/RESEARCH_GEMINI4_AND_COMMUNITY.md`](docs/RESEARCH_GEMINI4_AND_COMMUNITY.md) · [`docs/decisions-injection-radar.md`](docs/decisions-injection-radar.md)
 
 ---
 
@@ -12,7 +12,7 @@
 | **GitHub 远端仓库** | `https://github.com/xly2333/gemini-rp-studio` | `Public`（MIT 协议，主分支 `main`，支持 `agy plugin validate/install` 直连校验） |
 | **本地开发工作区** | `D:\AI\workspaces\gemini-rp-studio` | Git 主仓，含 `.git/hooks/pre-commit`（20 KB + 密钥门禁）、`selftest.mjs`、`sync_host.mjs` |
 | **宿主插件安装目录** | `C:\Users\Administrator\.gemini\config\plugins\gemini-rp-studio` | Antigravity 实时加载目录（由 `node ./scripts/sync_host.mjs` 一键镜像同步） |
-| **用户持久化数据目录** | `C:\Users\Administrator\.gemini\antigravity\plugin_data\gemini-rp-studio` | 存放 `state.json`、`sessions.json`（200 会话 LRU）与在线微调的 `prompts/`，重装不丢 |
+| **用户持久化数据目录** | `C:\Users\Administrator\.gemini\antigravity\plugin_data\gemini-rp-studio` | 存放 `state.json`、`sessions.json`（200 会话 LRU）、可选 `radar_secret.json`（`0600` 校准密钥）与自定义 `prompts/`，重装不丢 |
 
 ---
 
@@ -23,7 +23,8 @@
 | `b215f32` | 初始完整交付：三态工作流（`tech`/`rp_lite`/`rp_full`）、0–3 档中文插桩、`softMetaphor` 软过审、16 位 SHA-256 会话差量 `PreInvocation` 钩子、四档 `@container` 自适应右侧面板、本地 CDP `:54517` 实时 `@@` 隐身与干净复制守护、`/rp` 与 `/spacer` 斜杠技能 |
 | `e839055` | **修复宿主 `plugin://` 协议下面板按钮失灵**：移除 `index.html` 中在 `plugin://` 自定义协议下因丢失 `Referer` `?token=` 而报 `401` 的 `<script type="module">`，改用 `/preload.js` + 经典 IIFE `<script src="/app.js">`，并在 `cdp_cleaner.mjs` 显式豁免 `plugin://` 目标 |
 | `1403081` | **消除面板首开点击延迟与增强令牌兼容**：将 `main.mjs` 中 `powershell.exe` 快捷方式检测从阻塞式 `execFileSync` 升级为异步 `execFile`，并在 `app.js` 显式附带 `X-Sidecar-Token` 请求头 |
-| `HEAD`（本轮） | **工作区标准化收口与防回归固化**：新增 `HANDOFF.md`、`docs/ENGINEERING_RULES.md`、`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`、零依赖全量自检 `scripts/selftest.mjs` 与双目录同步器 `scripts/sync_host.mjs`，并同步登记至全局 `MACHINE_GUIDE.md`、`MCP_CLOUD_PLAYBOOK.md` 与私有总归档 `sync_archive.py` |
+| `6e8b252` | 工作区标准化收口：新增 `HANDOFF.md`、`docs/ENGINEERING_RULES.md`、`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`、`scripts/selftest.mjs` 与 `scripts/sync_host.mjs` |
+| `HEAD`（`v1.1.0`） | **实装双层 `Injection Radar`（隐式注入与宿主风控雷达）并归档全部一手调研**：新增 `radar_log_scanner.mjs`（`language_server.log` 字节偏移增量扫描 + 时间窗门控）、`radar_secret.mjs`（可选免费 AI Studio Key `:countTokens` 单步缓存校准）、`radar_engine.mjs`（五重干扰剔除账单步进差分 + `Tech` 豁免单步去重分级自动对冲）、`radar_ui.js` 及 `selftest_radar.mjs`，完整收录 `BV1SUsh6TEoK` 与 628 条社区实测报告 |
 
 ---
 

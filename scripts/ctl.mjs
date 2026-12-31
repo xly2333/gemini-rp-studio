@@ -34,6 +34,9 @@ const ROOT_BOOL_ALIASES = {
   showinlinebadge: 'showInlineBadge',
   cdp: 'cdpCleanerEnabled',
   cdpcleanerenabled: 'cdpCleanerEnabled',
+  automitigate: 'autoMitigate',
+  mitigate: 'autoMitigate',
+  radar: 'autoMitigate',
 };
 
 function parseBoolArg(raw, currentVal) {
@@ -59,6 +62,7 @@ function formatSummary(state, asJson = false) {
         anchorRole: state.anchorRole,
         showInlineBadge: state.showInlineBadge,
         cdpCleanerEnabled: state.cdpCleanerEnabled,
+        autoMitigate: state.autoMitigate,
         forceReanchorSeq: state.forceReanchorSeq,
         enabledModules,
         activeModulesInProfile: payload.activeModules,
@@ -73,7 +77,7 @@ function formatSummary(state, asJson = false) {
     payload.activeModules.length > 0 ? payload.activeModules.join(', ') : 'none';
   return [
     `[RP Studio] profile=${state.profile} | spacer=${state.spacerMode} (${state.delimiter}) | pov=${state.pov} | anchor=${state.anchorRole} | ~${payload.estimatedTokens} tokens`,
-    `  active_modules: ${modLabel} | softMetaphor=${state.modules.softMetaphor ? 'on' : 'off'} | reanchor_seq=${state.forceReanchorSeq}`,
+    `  active_modules: ${modLabel} | softMetaphor=${state.modules.softMetaphor ? 'on' : 'off'} | autoMitigate=${state.autoMitigate ? 'on' : 'off'} | reanchor_seq=${state.forceReanchorSeq}`,
     `  state_file: ${paths.stateFile}`,
   ].join('\n');
 }

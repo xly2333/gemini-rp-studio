@@ -31,6 +31,7 @@
 | **CDP 守护豁免自身与侧栏扩展**（禁洗掉面板预览框或其它 `plugin://` 视图的 `@@`） | `cdp_cleaner.mjs` 过滤 `plugin://` + `index.html` `data-rp-studio-panel="true"`，`selftest.mjs` 实测跳过 |
 | **`PreInvocation` 防抖与严格 protojson**（`invocationNum > 0` 必退 `{}`，禁多余顶层键，双层 `systemMessage`） | `scripts/selftest.mjs` 启动真实子进程覆盖 10 项状态机流转 |
 | **`prompts/*` 分词洁净度**（正向电报流 `key -> value`，禁传统越狱词，禁单词间 `/` 与 `+` 粘连） | `scripts/selftest.mjs` 逐文件扫描全部 10 个词库 |
+| **`Injection Radar` 防误报与自动对冲护栏**（`Tech` 态豁免、工具/技能轮豁免、长输入无 Key 防假 `+55`、日志时间窗防跨窗串台、单步去重、密钥 `0600` 零明文泄露） | `scripts/selftest_radar.mjs`（由 `selftest.mjs` 自动串联执行 4 大正反向套件） |
 
 ## 4. 一键验收与同步命令
 
@@ -43,3 +44,11 @@ if ($LASTEXITCODE -ne 0) { throw 'host sync mismatch' }
 agy plugin validate --strict "D:\AI\workspaces\gemini-rp-studio"
 agy plugin validate --strict "C:\Users\Administrator\.gemini\config\plugins\gemini-rp-studio"
 ```
+
+## 5. 深度文档路标
+
+- 版本交接与运维手册：[`../HANDOFF.md`](../HANDOFF.md)
+- 宿主底层契约与架构细节：[`HOST_CONTRACTS_AND_ARCHITECTURE.md`](HOST_CONTRACTS_AND_ARCHITECTURE.md)
+- 6 大钩子全表与风控雷达数学模型：[`RADAR_AND_HOOKS_REFERENCE.md`](RADAR_AND_HOOKS_REFERENCE.md)
+- Gemini 4 过滤机理、628 条社区情报与旧预设审计：[`RESEARCH_GEMINI4_AND_COMMUNITY.md`](RESEARCH_GEMINI4_AND_COMMUNITY.md)
+- 雷达深挖设计决策记录：[`decisions-injection-radar.md`](decisions-injection-radar.md)

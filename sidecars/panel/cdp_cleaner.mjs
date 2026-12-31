@@ -290,7 +290,7 @@ export function getDevToolsPortFileCandidates(env = process.env) {
   ];
 }
 
-function readActivePortInfo(env = process.env) {
+export function readActivePortInfo(env = process.env) {
   for (const filePath of getDevToolsPortFileCandidates(env)) {
     try {
       if (!existsSync(filePath)) continue;
@@ -316,7 +316,7 @@ function readActivePortInfo(env = process.env) {
   };
 }
 
-async function fetchJsonWithTimeout(url, timeoutMs = 800) {
+export async function fetchJsonWithTimeout(url, timeoutMs = 800) {
   const res = await fetch(url, {
     signal: AbortSignal.timeout(timeoutMs),
     headers: { Accept: 'application/json' },
@@ -327,7 +327,12 @@ async function fetchJsonWithTimeout(url, timeoutMs = 800) {
   return res.json();
 }
 
-function evaluateOverCdpWebSocket(wsUrl, expression, timeoutMs = 1500) {
+export function evaluateOverCdpWebSocket(
+  wsUrl,
+  expression,
+  timeoutMs = 1500,
+  awaitPromise = false
+) {
   return new Promise((resolve, reject) => {
     const WS = globalThis.WebSocket;
     if (typeof WS !== 'function') {
@@ -365,6 +370,7 @@ function evaluateOverCdpWebSocket(wsUrl, expression, timeoutMs = 1500) {
             params: {
               expression,
               returnByValue: true,
+              ...(awaitPromise ? { awaitPromise: true } : {}),
             },
           })
         );

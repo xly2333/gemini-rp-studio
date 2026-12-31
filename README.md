@@ -36,6 +36,11 @@
    - 后台轮询 `%APPDATA%\Antigravity\DevToolsActivePort`（带 800ms 超时与 15 秒负缓存），通过短连接 WebSocket `Runtime.evaluate` 幂等挂载 `MutationObserver`（不占用 F12 DevTools，自动跳过 `plugin://` 面板与 `PRE/CODE/TEXTAREA/INPUT/contenteditable`）。
    - 支持流式输出末尾半个分隔符（如单 `@`）的 `120ms` 跨文本节点防闪烁消除，并拦截 `copy` 事件确保 `Ctrl+C` 复制到剪贴板的小说正文无任何 `@@` 残留。
 
+7. **双层隐式注入与宿主风控雷达 / Dual-Layer `Injection Radar` & Auto-Mitigation**
+   - **第一层（本地静默风控捕获）**：按字节偏移增量尾扫宿主 `language_server.log`，实时捕获 `sir_flash_lite`、`severe_internal_risks_agy`（Sonar）与 `agy_tool_safety` 事件，严格按当前步骤时间窗门控防止多窗口串台。
+   - **第二层（相邻账单步进差分 + 可选 Key `:countTokens` 精确校准）**：免抢反代同源读取云端精确 `responseOutputTokens` 与输入账单增量 $\Delta P$，自动剔除工具调用、斜杠指令展开与系统提示词伸缩干扰，实时识别 `+0`、`+55`（伴侣沉迷提醒）、`+419 / +701`（越狱检测警告）、次轮回落、流式扫描断尾与思考配额假截断。
+   - **安全分级自动对冲（`autoMitigate`）**：`Tech` 开发模式绝对豁免；剧情态检出风控或隐式警告时按单步去重自动预约下一轮重锚或升档 `Spacer` + `softMetaphor`，并在删楼回退（$\Delta P < 0$）或恢复 `+0` 后自动解除置顶告警。
+
 ---
 
 ## 目录结构 / Directory Layout
@@ -47,7 +52,10 @@ gemini-rp-studio/
 ├── HANDOFF.md                               # 版本交接、踩坑台账与运维手册
 ├── docs/
 │   ├── ENGINEERING_RULES.md                 # 开发规范与防回归拦截表
-│   └── HOST_CONTRACTS_AND_ARCHITECTURE.md   # Antigravity 2.43.1 底层宿主契约深度参考
+│   ├── HOST_CONTRACTS_AND_ARCHITECTURE.md   # Antigravity 2.43.1 底层宿主契约深度参考
+│   ├── RADAR_AND_HOOKS_REFERENCE.md         # 6 大钩子全表与双层风控雷达数学模型
+│   ├── RESEARCH_GEMINI4_AND_COMMUNITY.md    # Gemini 4 三道防线、628 条社区情报与旧预设审计
+│   └── decisions-injection-radar.md         # /grill 深挖架构决策记录
 ├── assets/
 │   └── logo.svg
 ├── prompts/                                 # 纯英文正向电报流词库（禁 / 与 + 单词粘连）
@@ -72,8 +80,13 @@ gemini-rp-studio/
 ├── sidecars/
 │   └── panel/
 │       ├── sidecar.json
-│       ├── main.mjs                         # SidecarApp 服务 + 后台 CDP 守护启动器
+│       ├── main.mjs                         # SidecarApp 服务 + 后台 CDP 守护 + 雷达路由
 │       ├── cdp_cleaner.mjs                  # CDP 端口探测与 DOM/Copy 清洗引擎
+│       ├── radar_log_scanner.mjs            # language_server.log 字节偏移增量尾扫器
+│       ├── radar_secret.mjs                 # 可选校准 Key 0600 隔离存储与单步缓存 :countTokens
+│       ├── radar_classifier.mjs             # 五重干扰剔除步进差分纯函数分类与对冲规划器
+│       ├── radar_engine.mjs                 # 活跃聊天窗同源采样与分级自动对冲调度器
+│       ├── radar_ui.js                      # 面板五态雷达卡片前端模块
 │       ├── index.html
 │       ├── styles.css
 │       └── app.js

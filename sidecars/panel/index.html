@@ -22,9 +22,9 @@
     </header>
 
     <aside class="rollback-alert" id="rollbackAlert" hidden>
-      <div class="alert-head">报错回滚提醒</div>
-      <p class="alert-body">
-        若某轮回复触发外审截断或报错，请先在聊天窗口<strong>删除或回滚报错那一轮消息</strong>，再切至 <code>Spacer 2/1</code> 或开启「文学隐喻」重试，避免拒答记录留在上下文惯性中。
+      <div class="alert-head" id="rollbackAlertHead">报错回滚提醒</div>
+      <p class="alert-body" id="rollbackAlertBody">
+        若某轮回复触发外审截断或报错，请先在聊天窗口删除或回滚报错那一轮消息，再切至 Spacer 2/1 或开启「文学隐喻」重试，避免拒答记录留在上下文惯性中。
       </p>
     </aside>
 
@@ -113,6 +113,45 @@
       </div>
 
       <div class="grid-col col-sim">
+        <section class="panel-block" id="radarBlock" aria-labelledby="secRadar">
+          <div class="block-head">
+            <h2 id="secRadar">隐式注入与风控雷达 (Radar)</h2>
+            <span class="radar-badge" id="radarStatusBadge" data-level="idle">等待扫描</span>
+          </div>
+          <div class="sw-desc" id="radarDetailText">监控宿主静默审查日志与相邻轮次云端账单残差</div>
+          <div class="radar-metrics mono" aria-label="最近一轮账单拆解">
+            <div class="rm-cell"><span class="rm-k">账单 ΔP</span><span class="rm-v" id="rmDeltaP">—</span></div>
+            <div class="rm-cell"><span class="rm-k">上轮正文</span><span class="rm-v" id="rmPrevResp">—</span></div>
+            <div class="rm-cell"><span class="rm-k">本轮思考</span><span class="rm-v" id="rmThink">—</span></div>
+            <div class="rm-cell"><span class="rm-k">残差/Sonar</span><span class="rm-v" id="rmResidual">—</span></div>
+          </div>
+          <div class="radar-mitigation-bar" id="radarMitigationBar" hidden>
+            <span id="radarMitigationText"></span>
+            <button type="button" class="btn-secondary" id="btnRadarManualMitigate" hidden>一键对冲</button>
+          </div>
+          <div class="switch-list">
+            <label class="switch-row" for="swAutoMitigate">
+              <span class="sw-meta">
+                <span class="sw-title">剧情态自动对冲 (autoMitigate)</span>
+                <span class="sw-desc">检出 +55/+419/断尾/Sonar 时自动重锚或升档（Tech 模式豁免）</span>
+              </span>
+              <input id="swAutoMitigate" type="checkbox" role="switch" switch>
+            </label>
+          </div>
+          <div class="cdp-actions">
+            <button type="button" class="btn-secondary" id="btnRadarScan">立即扫描</button>
+            <button type="button" class="btn-ghost mono" id="btnToggleKeyDrawer" title="可选配置免费 AI Studio Key 调用 :countTokens 精确校准分词">本地分词</button>
+          </div>
+          <div class="radar-key-drawer" id="radarKeyDrawer" hidden>
+            <div class="hint" id="radarKeyStatusHint">未配置校准 Key（默认纯本地估算）</div>
+            <div class="prompt-toolbar">
+              <input id="inputRadarKey" class="prompt-select mono" type="password" autocomplete="off" spellcheck="false" placeholder="可选: AI Studio API Key (:countTokens)">
+              <button type="button" class="btn-primary" id="btnSaveRadarKey">保存</button>
+              <button type="button" class="btn-ghost" id="btnClearRadarKey" hidden>清除</button>
+            </div>
+          </div>
+        </section>
+
         <section class="panel-block" id="fullModulesBlock" aria-labelledby="secModules">
           <div class="block-head">
             <h2 id="secModules">RP Full 模拟子模块</h2>
@@ -222,6 +261,7 @@
 
     <footer class="foot-toast" id="toastMsg" aria-live="polite"></footer>
   </main>
+  <script src="/radar_ui.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>
