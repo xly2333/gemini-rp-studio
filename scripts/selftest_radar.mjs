@@ -160,6 +160,21 @@ async function main() {
       assert.equal(r2.source, 'api_cached');
       assert.equal(apiCallCount, 1, 'LRU cache failed to deduplicate identical turn query');
 
+      // 跨不同 RP_STUDIO_DATA_DIR 作用域时绝不可串读旧缓存
+      const otherDir = mkdtempSync(path.join(tmpdir(), 'rp-other-scope-'));
+      try {
+        const rOther = await countTokensWithKeyCached({
+          cacheKey: 'convA:10',
+          text: '测试单步精确分词文本',
+          env: { ...env, RP_STUDIO_DATA_DIR: otherDir },
+          fetchFn: mockFetch,
+        });
+        assert.equal(rOther.exactTokens, null);
+        assert.equal(rOther.source, 'local_only');
+      } finally {
+        rmSync(otherDir, { recursive: true, force: true });
+      }
+
       // 网络异常无缝回退 null
       const rFail = await countTokensWithKeyCached({
         cacheKey: 'convA:11',

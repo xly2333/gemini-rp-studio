@@ -48,6 +48,7 @@ export function installDomCleanerInWindow(win, initialDelimiter = '@@', initialE
   ]);
 
   const pendingTimers = new WeakMap();
+  const partialRetryCounts = new WeakMap();
 
   const api = {
     delimiter: String(initialDelimiter || '@@'),
@@ -110,6 +111,9 @@ export function installDomCleanerInWindow(win, initialDelimiter = '@@', initialE
 
   function schedulePartialRecheck(textNode) {
     if (pendingTimers.has(textNode)) return;
+    const retries = partialRetryCounts.get(textNode) || 0;
+    if (retries >= 3) return;
+    partialRetryCounts.set(textNode, retries + 1);
     const timerId = setTimeout(() => {
       pendingTimers.delete(textNode);
       if (!api.enabled || !textNode.isConnected) return;

@@ -120,6 +120,13 @@ export class RadarLogScanner {
     };
   }
 
+  _clearPendingForFile(filePath) {
+    const prefix = `${filePath}::`;
+    for (const k of [...this.pendingThreadModels.keys()]) {
+      if (k.startsWith(prefix)) this.pendingThreadModels.delete(k);
+    }
+  }
+
   _scanSingleFile(filePath) {
     let st;
     try {
@@ -128,8 +135,10 @@ export class RadarLogScanner {
       return;
     }
     const size = Number(st.size || 0);
+    const ino = Number(st.ino || 0);
     if (size <= 0) {
-      this.cursors.set(filePath, { offset: 0, remainder: '' });
+      this._clearPendingForFile(filePath);
+      this.cursors.set(filePath, { offset: 0, remainder: '', ino });
       return;
     }
 
@@ -138,10 +147,11 @@ export class RadarLogScanner {
     if (!cur) {
       const startOffset = size > MAX_INITIAL_TAIL_BYTES ? size - MAX_INITIAL_TAIL_BYTES : 0;
       dropFirstPartialLine = startOffset > 0;
-      cur = { offset: startOffset, remainder: '' };
-    } else if (size < cur.offset) {
-      // 日志发生截断或轮转，自动归零重扫
-      cur = { offset: 0, remainder: '' };
+      cur = { offset: startOffset, remainder: '', ino };
+    } else if (size < cur.offset || (ino > 0 && cur.ino > 0 && ino !== cur.ino)) {
+      // 日志发生截断或轮转替换，自动归零重扫并清理旧线程残留
+      this._clearPendingForFile(filePath);
+      cur = { offset: 0, remainder: '', ino };
     }
 
     if (size === cur.offset) {
@@ -183,6 +193,7 @@ export class RadarLogScanner {
     this.cursors.set(filePath, {
       offset: cur.offset + bytesRead,
       remainder: nextRemainder,
+      ino,
     });
   }
 

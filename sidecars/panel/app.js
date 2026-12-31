@@ -12,6 +12,7 @@ let promptsCatalog = {};
 let promptFiles = [];
 let shortcutEnabled = false;
 let toastTimer = null;
+let mutationSeq = 0;
 
 const el = (id) => document.getElementById(id);
 
@@ -26,15 +27,33 @@ function showToast(msg, isError = false) {
   }, 2600);
 }
 
-const SIDECAR_TOKEN = new URLSearchParams(window.location.search || '').get('token') || '';
+function resolveSidecarToken() {
+  const injected = window.__ANTIGRAVITY_SIDECAR_CONFIG__;
+  if (injected && typeof injected.token === 'string' && injected.token) {
+    return injected.token;
+  }
+  const rawSearch =
+    typeof window.__ANTIGRAVITY_SIDECAR_SEARCH__ === 'string' &&
+    window.__ANTIGRAVITY_SIDECAR_SEARCH__
+      ? window.__ANTIGRAVITY_SIDECAR_SEARCH__
+      : window.location.search || '';
+  const norm = rawSearch && !rawSearch.startsWith('?') ? `?${rawSearch}` : rawSearch;
+  return new URLSearchParams(norm).get('token') || '';
+}
+
+const SIDECAR_TOKEN = resolveSidecarToken();
 
 async function apiCall(url, method = 'GET', body = undefined) {
+  const upper = String(method || 'GET').toUpperCase();
+  if (upper !== 'GET') {
+    mutationSeq += 1;
+  }
   const headers = { Accept: 'application/json' };
   if (SIDECAR_TOKEN) {
     headers['X-Sidecar-Token'] = SIDECAR_TOKEN;
   }
   const init = {
-    method,
+    method: upper,
     headers,
   };
   if (body !== undefined) {
@@ -42,9 +61,17 @@ async function apiCall(url, method = 'GET', body = undefined) {
     init.body = JSON.stringify(body);
   }
   const res = await fetch(url, init);
-  const data = await res.json();
+  const rawText = await res.text();
+  let data = {};
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      data = { ok: false, error: rawText.slice(0, 140) };
+    }
+  }
   if (!res.ok || data.ok === false) {
-    throw new Error(data.error || `请求失败 (${res.status})`);
+    throw new Error(data.error || `请求失败 (HTTP ${res.status})`);
   }
   return data;
 }
@@ -399,9 +426,13 @@ async function boot() {
   }
   setInterval(async () => {
     if (document.hidden) return;
+    const seqBefore = mutationSeq;
     try {
       const snap = await apiCall('/api/state', 'GET');
-      renderSnapshot(snap);
+      // 若轮询在途期间用户发起了任何写操作，丢弃旧轮询结果防闪回
+      if (mutationSeq === seqBefore) {
+        renderSnapshot(snap);
+      }
     } catch {
       // 忽略后台瞬时轮询波动
     }

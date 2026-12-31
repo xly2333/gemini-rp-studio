@@ -95,8 +95,10 @@ export async function countTokensWithKeyCached({
     return { exactTokens: null, source: 'no_fetch' };
   }
 
+  const scopeDir = resolveDataDir(env);
+  const scopeHash = createHash('sha256').update(scopeDir).digest('hex').slice(0, 8);
   const textHash = createHash('sha256').update(str).digest('hex').slice(0, 10);
-  const fullKey = `${cacheKey}::${textHash}`;
+  const fullKey = `${scopeHash}::${cacheKey}::${textHash}`;
   if (exactTokenCache.has(fullKey)) {
     return {
       exactTokens: exactTokenCache.get(fullKey),

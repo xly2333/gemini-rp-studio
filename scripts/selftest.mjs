@@ -18,10 +18,16 @@ import {
   readdirSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { PLUGIN_ROOT, PROMPT_FILES } from './core_state.mjs';
+import {
+  PLUGIN_ROOT,
+  PROMPT_FILES,
+  loadState,
+  saveSessions,
+} from './core_state.mjs';
 import { evaluatePreInvocation } from './pre_invoke.mjs';
 import { installDomCleanerInWindow } from '../sidecars/panel/cdp_cleaner.mjs';
 
@@ -287,6 +293,29 @@ function main() {
       runCtl(['profile', 'tech'], env);
       const rTech = runPreInvoke({ conversationId: 'c1', invocationNum: 0 }, env);
       assert.ok(rTech.json.injectSteps[0].systemMessage.systemMessage.includes('<sys_override>'));
+    });
+
+    check('容错与边界：损坏 state.json 回退默认态、205 会话 LRU 截断至 200、非法分隔符非零退出码', () => {
+      writeFileSync(path.join(tmpDir, 'state.json'), '{corrupted_json!!', 'utf8');
+      const recovered = loadState(env);
+      assert.equal(recovered.profile, 'tech');
+      assert.equal(recovered.spacerMode, 0);
+
+      const bulk = {};
+      for (let i = 0; i < 205; i += 1) {
+        bulk[`conv-${i}`] = { hash: 'h', updatedAt: i };
+      }
+      const trimmed = saveSessions(bulk, 200, env);
+      assert.equal(Object.keys(trimmed).length, 200);
+      assert.equal('conv-0' in trimmed, false);
+      assert.equal('conv-204' in trimmed, true);
+
+      const badCtl = spawnSync(
+        process.execPath,
+        [path.join(PLUGIN_ROOT, 'scripts', 'ctl.mjs'), 'spacer', '2', 'badAlpha'],
+        { encoding: 'utf8', env: { ...process.env, ...env } }
+      );
+      assert.notEqual(badCtl.status, 0, 'ctl.mjs must exit non-zero on invalid alphanumeric delimiter');
     });
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });

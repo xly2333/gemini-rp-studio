@@ -71,7 +71,7 @@ foreach ($dir in $SearchDirs) {
 $PortFile = Join-Path $env:APPDATA 'Antigravity\DevToolsActivePort'
 $ActivePort = $null
 if (Test-Path $PortFile) {
-  $firstLine = (Get-Content $PortFile -ErrorAction SilentlyContinue | Select-Object -First 1)
+  $firstLine = (Get-Content -Path $PortFile -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -First 1)
   if ($firstLine -and $firstLine.Trim() -match '^\d+$') {
     $ActivePort = [int]$firstLine.Trim()
   }

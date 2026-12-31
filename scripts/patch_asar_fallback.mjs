@@ -53,6 +53,11 @@ function main() {
       console.error(`[RP Studio] 未找到备份文件: ${bakPath}`);
       process.exit(1);
     }
+    const bakBuf = readFileSync(bakPath);
+    if (bakBuf.length < 1024) {
+      console.error(`[RP Studio] 备份文件异常过小，已中止恢复: ${bakPath}`);
+      process.exit(1);
+    }
     copyFileSync(bakPath, asarPath);
     console.log('[RP Studio] 已从备份无损恢复原始 app.asar（需先关闭 Antigravity 再执行）。');
     return;
@@ -70,7 +75,7 @@ function main() {
       '    _electron.app.on("web-contents-created", (_ev, contents) => {',
       '      contents.on("dom-ready", () => {',
       '        const url = String(contents.getURL() || "");',
-      '        if (url.startsWith("data:") || url.startsWith("devtools://")) return;',
+      '        if (!url || url === "about:blank" || url.startsWith("data:") || url.startsWith("plugin://") || url.startsWith("devtools://") || url.startsWith("chrome-devtools://")) return;',
       `        contents.executeJavaScript(${JSON.stringify(clientJs)}).catch(() => {});`,
       '      });',
       '    });',

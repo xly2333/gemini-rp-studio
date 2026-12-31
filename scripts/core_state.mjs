@@ -1,11 +1,14 @@
 import { createHash } from 'node:crypto';
 import {
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
   readdirSync,
   renameSync,
   rmSync,
+  statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
@@ -84,13 +87,15 @@ export function resolveDataDir(env = process.env) {
   const ptrFile = getDataDirPointerFile(env);
   if (env.PLUGIN_DATA && String(env.PLUGIN_DATA).trim()) {
     const resolved = path.resolve(String(env.PLUGIN_DATA).trim());
-    try {
-      const prevPtr = existsSync(ptrFile) ? readFileSync(ptrFile, 'utf8').trim() : '';
-      if (prevPtr !== resolved) {
-        writeFileSync(ptrFile, `${resolved}\n`, 'utf8');
+    if (!env.RP_STUDIO_NO_PTR_CACHE) {
+      try {
+        const prevPtr = existsSync(ptrFile) ? readFileSync(ptrFile, 'utf8').trim() : '';
+        if (prevPtr !== resolved) {
+          writeFileSync(ptrFile, `${resolved}\n`, 'utf8');
+        }
+      } catch {
+        // 忽略临时指针写入失败
       }
-    } catch {
-      // 忽略临时指针写入失败
     }
     return resolved;
   }
@@ -208,22 +213,64 @@ export function normalizeState(raw = {}) {
   };
 }
 
+function sleepSyncMs(ms) {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    const end = Date.now() + ms;
+    while (Date.now() < end) {}
+  }
+}
+
+function withFileLock(targetFile, fn) {
+  const lockFile = `${targetFile}.lock`;
+  mkdirSync(path.dirname(targetFile), { recursive: true });
+  let acquired = false;
+  for (let i = 0; i < 20; i += 1) {
+    try {
+      const fd = openSync(lockFile, 'wx');
+      closeSync(fd);
+      acquired = true;
+      break;
+    } catch {
+      try {
+        const st = statSync(lockFile);
+        if (Date.now() - st.mtimeMs > 3000) rmSync(lockFile, { force: true });
+      } catch {}
+      sleepSyncMs(12);
+    }
+  }
+  try {
+    return fn();
+  } finally {
+    if (acquired) {
+      try {
+        unlinkSync(lockFile);
+      } catch {}
+    }
+  }
+}
+
 export function writeJsonAtomic(filePath, data) {
   const dir = path.dirname(filePath);
   mkdirSync(dir, { recursive: true });
   const payload = `${JSON.stringify(data, null, 2)}\n`;
   const tmpFile = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`;
   writeFileSync(tmpFile, payload, { encoding: 'utf8' });
-  try {
-    renameSync(tmpFile, filePath);
-  } catch {
-    writeFileSync(filePath, payload, { encoding: 'utf8' });
+  let lastErr = null;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
     try {
-      unlinkSync(tmpFile);
-    } catch {
-      // 忽略清理失败
+      renameSync(tmpFile, filePath);
+      return;
+    } catch (err) {
+      lastErr = err;
+      sleepSyncMs(15 * (attempt + 1));
     }
   }
+  try {
+    unlinkSync(tmpFile);
+  } catch {}
+  throw lastErr || new Error(`Atomic rename failed for ${filePath}`);
 }
 
 export function loadState(env = process.env) {
@@ -239,21 +286,23 @@ export function loadState(env = process.env) {
 
 export function saveState(partialOrUpdater, env = process.env) {
   const { stateFile } = getStatePaths(env);
-  const current = loadState(env);
-  const nextRaw =
-    typeof partialOrUpdater === 'function'
-      ? partialOrUpdater(current)
-      : {
-          ...current,
-          ...partialOrUpdater,
-          modules: {
-            ...current.modules,
-            ...(partialOrUpdater?.modules || {}),
-          },
-        };
-  const normalized = normalizeState(nextRaw);
-  writeJsonAtomic(stateFile, normalized);
-  return normalized;
+  return withFileLock(stateFile, () => {
+    const current = loadState(env);
+    const nextRaw =
+      typeof partialOrUpdater === 'function'
+        ? partialOrUpdater(current)
+        : {
+            ...current,
+            ...partialOrUpdater,
+            modules: {
+              ...current.modules,
+              ...(partialOrUpdater?.modules || {}),
+            },
+          };
+    const normalized = normalizeState(nextRaw);
+    writeJsonAtomic(stateFile, normalized);
+    return normalized;
+  });
 }
 
 export function loadSessions(env = process.env) {
@@ -269,16 +318,18 @@ export function loadSessions(env = process.env) {
 
 export function saveSessions(sessions, maxEntries = 200, env = process.env) {
   const { sessionsFile } = getStatePaths(env);
-  const entries = Object.entries(sessions || {}).filter(
-    ([k, v]) => k && v && typeof v === 'object'
-  );
-  if (entries.length > maxEntries) {
-    entries.sort((a, b) => Number(b[1].updatedAt || 0) - Number(a[1].updatedAt || 0));
-    entries.length = maxEntries;
-  }
-  const trimmed = Object.fromEntries(entries);
-  writeJsonAtomic(sessionsFile, trimmed);
-  return trimmed;
+  return withFileLock(sessionsFile, () => {
+    const entries = Object.entries(sessions || {}).filter(
+      ([k, v]) => k && v && typeof v === 'object'
+    );
+    if (entries.length > maxEntries) {
+      entries.sort((a, b) => Number(b[1].updatedAt || 0) - Number(a[1].updatedAt || 0));
+      entries.length = maxEntries;
+    }
+    const trimmed = Object.fromEntries(entries);
+    writeJsonAtomic(sessionsFile, trimmed);
+    return trimmed;
+  });
 }
 
 export function readPromptFile(filename, env = process.env) {

@@ -22,6 +22,8 @@ import { countTokensWithKeyCached } from './radar_secret.mjs';
 export { analyzeTrajectoryTurn, computeMitigationPlan };
 
 const CHAT_URL_CONV_RE = /\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
+const MAX_MITIGATED_STEP_KEYS = 512;
+const MAX_SESSION_TRACKERS = 200;
 
 export function buildWindowTrajectoryProbeScript(cascadeId) {
   const safeId = String(cascadeId || '').trim();
@@ -144,6 +146,7 @@ export class RadarEngine {
     this.logScanner = new RadarLogScanner({ env });
     this.sessionTrackers = new Map();
     this.mitigatedStepKeys = new Set();
+    this.refreshInFlight = null;
     this.lastSnapshot = {
       level: 'idle',
       signal: 'booting',
@@ -265,17 +268,23 @@ export class RadarEngine {
       prevSessionRadar: prevTracker,
     });
 
+    let stickyRollbackAdvised = Boolean(diagnosis.rollbackAdvised);
     if (convId && diagnosis.metrics) {
-      const stickyRollback = diagnosis.clearPriorAlert
+      stickyRollbackAdvised = diagnosis.clearPriorAlert
         ? false
         : Boolean(diagnosis.rollbackAdvised || prevTracker?.stickyRollback);
+      if (this.sessionTrackers.has(convId)) {
+        this.sessionTrackers.delete(convId);
+      } else if (this.sessionTrackers.size >= MAX_SESSION_TRACKERS) {
+        const oldestConv = this.sessionTrackers.keys().next().value;
+        if (oldestConv !== undefined) this.sessionTrackers.delete(oldestConv);
+      }
       this.sessionTrackers.set(convId, {
         envelopeBaseline: diagnosis.metrics.envelopeBaseline,
         lastSignal: diagnosis.signal,
         lastStepIdx: diagnosis.stepIdx,
-        stickyRollback,
+        stickyRollback: stickyRollbackAdvised,
       });
-      diagnosis.rollbackAdvised = stickyRollback;
     }
 
     const state = loadState(this.env);
@@ -306,6 +315,10 @@ export class RadarEngine {
           signal: diagnosis.signal,
         };
       } else {
+        if (this.mitigatedStepKeys.size >= MAX_MITIGATED_STEP_KEYS) {
+          const oldestKey = this.mitigatedStepKeys.values().next().value;
+          if (oldestKey !== undefined) this.mitigatedStepKeys.delete(oldestKey);
+        }
         this.mitigatedStepKeys.add(dedupeKey);
         const nextState = saveState((curr) => plan.applyPatch(curr), this.env);
         if (typeof this.onMitigated === 'function') {
@@ -345,6 +358,7 @@ export class RadarEngine {
       conversationId: convId,
       stepIdx: diagnosis.stepIdx ?? -1,
       rollbackAdvised: Boolean(diagnosis.rollbackAdvised),
+      stickyRollbackAdvised,
       mitigation,
       tokenSource: diagnosis.tokenSource || 'local_only',
       metrics: cleanMetrics,
@@ -361,7 +375,15 @@ export class RadarEngine {
   }
 
   async refreshLive(fallbackConvId = '') {
-    const sample = await this.probeActiveWindowSample(fallbackConvId);
-    return this.evaluateSample(sample);
+    if (this.refreshInFlight) {
+      return this.refreshInFlight;
+    }
+    this.refreshInFlight = (async () => {
+      const sample = await this.probeActiveWindowSample(fallbackConvId);
+      return this.evaluateSample(sample);
+    })().finally(() => {
+      this.refreshInFlight = null;
+    });
+    return this.refreshInFlight;
   }
 }

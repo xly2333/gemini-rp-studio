@@ -1,6 +1,6 @@
 ---
 name: spacer
-description: Switch RP Studio Chinese CJK segmentation spacer level (0, 1, 2, 3) and optional two-character delimiter via ctl.mjs.
+description: Switch RP Studio Chinese CJK segmentation spacer level (0, 1, 2, 3) and optional 1-6 symbol delimiter (e.g. @@, %%, ~~) via ctl.mjs.
 ---
 
 Run `scripts/ctl.mjs` inside the `gemini-rp-studio` plugin folder with `node`:

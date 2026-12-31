@@ -98,8 +98,9 @@ function renderRadarSection(snap) {
   const alertBox = el('rollbackAlert');
   const alertHead = el('rollbackAlertHead');
   const alertBody = el('rollbackAlertBody');
+  const urgentRollback = Boolean(radar.stickyRollbackAdvised || radar.rollbackAdvised);
   if (alertBox && alertHead && alertBody) {
-    if (radar.rollbackAdvised) {
+    if (urgentRollback) {
       alertBox.hidden = false;
       alertBox.dataset.urgent = 'true';
       alertHead.textContent = `风控联动提醒 · ${radar.label}`;

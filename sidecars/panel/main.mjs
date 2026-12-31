@@ -49,6 +49,18 @@ function jsonResponse(payload, status = 200) {
   });
 }
 
+function isTrustedSidecarRequest(req) {
+  if (!req || !req.headers) return true;
+  const h = req.headers;
+  const getH = (name) =>
+    typeof h.get === 'function' ? h.get(name) : h[name] || h[name.toLowerCase()] || '';
+  const secSite = String(getH('sec-fetch-site') || '').trim().toLowerCase();
+  if (secSite === 'cross-site') return false;
+  const origin = String(getH('origin') || '').trim();
+  if (!origin || origin === 'null' || origin.startsWith('plugin://')) return true;
+  return /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(origin);
+}
+
 function parseBody(data) {
   if (!data) return {};
   if (typeof data === 'object') return data;
@@ -98,10 +110,16 @@ async function runShortcutHelper(mode = 'status') {
   const { stdout } = await execFileAsync('powershell.exe', psArgs, {
     encoding: 'utf8',
     timeout: 8000,
+    windowsHide: true,
   });
+  const lines = String(stdout || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+  const jsonLine = [...lines].reverse().find((l) => l.startsWith('{') && l.endsWith('}')) || '{}';
   return {
     supported: true,
-    ...JSON.parse(stdout.trim() || '{}'),
+    ...JSON.parse(jsonLine),
   };
 }
 
@@ -135,22 +153,28 @@ app.page('/app.js', () => {
 
 app.api(
   '/api/state',
-  async () => {
+  async (_data, req) => {
+    if (!isTrustedSidecarRequest(req)) {
+      return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
+    }
     const state = loadState();
     if (cdpDaemon.getStatus().portStatus === 'idle') {
-      await cdpDaemon.syncNow(state.delimiter, state.cdpCleanerEnabled);
+      void cdpDaemon.syncNow(state.delimiter, state.cdpCleanerEnabled);
     }
     if (radarEngine.getSnapshot().updatedAt === 0) {
-      await radarEngine.refreshLive(getDefaultConvId());
+      void radarEngine.refreshLive(getDefaultConvId());
     }
-    return jsonResponse(buildStateSnapshot(loadState()));
+    return jsonResponse(buildStateSnapshot(state));
   },
   'GET'
 );
 
 app.api(
   '/api/state',
-  async (body) => {
+  async (body, req) => {
+    if (!isTrustedSidecarRequest(req)) {
+      return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
+    }
     try {
       const patch = parseBody(body);
       if (patch.delimiter !== undefined && !isValidDelimiter(patch.delimiter)) {
@@ -170,7 +194,7 @@ app.api(
       ) {
         await cdpDaemon.syncNow(next.delimiter, next.cdpCleanerEnabled);
       }
-      return jsonResponse(buildStateSnapshot(next));
+      return jsonResponse(buildStateSnapshot(loadState()));
     } catch (err) {
       return jsonResponse({ ok: false, error: err?.message || '状态保存失败' }, 400);
     }
@@ -180,7 +204,10 @@ app.api(
 
 app.api(
   '/api/reanchor',
-  () => {
+  (_body, req) => {
+    if (!isTrustedSidecarRequest(req)) {
+      return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
+    }
     const next = saveState((curr) => ({
       ...curr,
       forceReanchorSeq: Number(curr.forceReanchorSeq || 0) + 1,
@@ -192,7 +219,10 @@ app.api(
 
 app.api(
   '/api/prompts',
-  () => {
+  (_data, req) => {
+    if (!isTrustedSidecarRequest(req)) {
+      return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
+    }
     return jsonResponse({
       ok: true,
       files: PROMPT_FILES,
@@ -204,7 +234,10 @@ app.api(
 
 app.api(
   '/api/prompts',
-  (body) => {
+  (body, req) => {
+    if (!isTrustedSidecarRequest(req)) {
+      return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
+    }
     try {
       const payload = parseBody(body);
       const action = String(payload.action || 'save').toLowerCase();
@@ -213,12 +246,11 @@ app.api(
       } else {
         saveCustomPrompt(payload.filename, payload.content);
       }
-      const state = loadState();
       return jsonResponse({
         ok: true,
         files: PROMPT_FILES,
         prompts: listAllPrompts(),
-        snapshot: buildStateSnapshot(state),
+        snapshot: buildStateSnapshot(loadState()),
       });
     } catch (err) {
       return jsonResponse({ ok: false, error: err?.message || '词库更新失败' }, 400);
@@ -229,17 +261,23 @@ app.api(
 
 app.api(
   '/api/cdp-sync',
-  async () => {
+  async (_body, req) => {
+    if (!isTrustedSidecarRequest(req)) {
+      return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
+    }
     const state = loadState();
     await cdpDaemon.syncNow(state.delimiter, state.cdpCleanerEnabled);
-    return jsonResponse(buildStateSnapshot(state));
+    return jsonResponse(buildStateSnapshot(loadState()));
   },
   'POST'
 );
 
 app.api(
   '/api/cdp-shortcut',
-  async (body) => {
+  async (body, req) => {
+    if (!isTrustedSidecarRequest(req)) {
+      return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
+    }
     try {
       const payload = parseBody(body);
       const mode = ['enable', 'undo', 'status'].includes(payload.mode)
@@ -256,7 +294,10 @@ app.api(
 
 app.api(
   '/api/radar/scan',
-  async (body) => {
+  async (body, req) => {
+    if (!isTrustedSidecarRequest(req)) {
+      return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
+    }
     try {
       const payload = parseBody(body);
       const convId = String(payload.conversationId || '').trim() || getDefaultConvId();
@@ -271,11 +312,14 @@ app.api(
 
 app.api(
   '/api/radar/key',
-  async (body) => {
+  async (body, req) => {
+    if (!isTrustedSidecarRequest(req)) {
+      return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
+    }
     try {
       const payload = parseBody(body);
       saveRadarApiKey(payload.apiKey ?? '');
-      await radarEngine.refreshLive(getDefaultConvId());
+      void radarEngine.refreshLive(getDefaultConvId());
       return jsonResponse(buildStateSnapshot(loadState()));
     } catch (err) {
       return jsonResponse({ ok: false, error: err?.message || 'API Key 保存失败' }, 400);
@@ -286,7 +330,10 @@ app.api(
 
 app.api(
   '/api/radar/mitigate',
-  async () => {
+  async (_body, req) => {
+    if (!isTrustedSidecarRequest(req)) {
+      return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
+    }
     try {
       const snap = radarEngine.getSnapshot();
       const curr = loadState();
@@ -296,7 +343,7 @@ app.api(
       }
       const next = saveState((s) => plan.applyPatch(s));
       await cdpDaemon.syncNow(next.delimiter, next.cdpCleanerEnabled);
-      return jsonResponse(buildStateSnapshot(next));
+      return jsonResponse(buildStateSnapshot(loadState()));
     } catch (err) {
       return jsonResponse({ ok: false, error: err?.message || '对冲执行失败' }, 500);
     }
@@ -305,6 +352,7 @@ app.api(
 );
 
 cdpDaemon.start();
+void radarEngine.refreshLive(getDefaultConvId());
 const radarTimer = setInterval(() => {
   void radarEngine.refreshLive(getDefaultConvId());
 }, 4000);
