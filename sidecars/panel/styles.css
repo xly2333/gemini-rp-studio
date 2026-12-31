@@ -606,7 +606,7 @@ textarea:focus-visible {
 
 .tab-bar {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 4px;
   background: var(--bg-subtle);
   padding: 3px;
@@ -728,9 +728,13 @@ textarea:focus-visible {
     min-height: 420px;
     max-height: calc(100dvh - 170px);
   }
-  .prompt-editor {
+  .prompt-editor:not(.lore-editor) {
     min-height: 390px;
-    height: calc(100dvh - 210px);
+    height: calc(100dvh - 235px);
+  }
+  .lore-editor {
+    min-height: 170px;
+    height: 210px;
   }
 }
 
@@ -834,8 +838,12 @@ textarea:focus-visible {
     min-height: 480px;
     max-height: calc(100dvh - 155px);
   }
-  .prompt-editor {
-    min-height: 450px;
-    height: calc(100dvh - 195px);
+  .prompt-editor:not(.lore-editor) {
+    min-height: 440px;
+    height: calc(100dvh - 220px);
+  }
+  .lore-editor {
+    min-height: 190px;
+    height: 230px;
   }
 }
