@@ -1,3 +1,6 @@
+(() => {
+'use strict';
+
 const PROFILE_HINTS = {
   tech: '0 注入 · 纯客观工程模式',
   rp_lite: '核心镜头 + 护盾 (~150t)',
@@ -387,3 +390,4 @@ async function boot() {
 }
 
 void boot();
+})();

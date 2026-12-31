@@ -410,6 +410,7 @@ function isEligibleChatTarget(target) {
     !url ||
     url === 'about:blank' ||
     url.startsWith('data:') ||
+    url.startsWith('plugin://') ||
     url.startsWith('devtools://') ||
     url.startsWith('chrome-devtools://')
   ) {
