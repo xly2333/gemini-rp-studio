@@ -1,78 +1,90 @@
-# Gemini RP Studio 交接与运维台账 (`HANDOFF.md`)
+# Gemini RP Studio 交接与零上下文 AI 接手台账 (`HANDOFF.md`)
 
-> **最后更新**：2026-12-31 · **状态**：`v1.1.0`（新增双层 `Injection Radar` 隐式注入与宿主风控雷达 + 全量一手调研归档），本地与宿主安装目录 100% 同步。
-> **文档导航**：[`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) · [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) · [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md) · [`docs/RESEARCH_GEMINI4_AND_COMMUNITY.md`](docs/RESEARCH_GEMINI4_AND_COMMUNITY.md) · [`docs/decisions-injection-radar.md`](docs/decisions-injection-radar.md)
+> **最后更新**：2026-12-31 · **版本**：`v1.1.0`（已完成三卷 `Carbon + High` 全仓对抗审计加固，`14/14` 正反向自检与三端 `--strict` 校验全绿）。
+> **接手首读顺序**：① 本文件 `HANDOFF.md` → ② [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) → ③ [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) → ④ [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md) · 调研基线见 [`docs/RESEARCH_GEMINI4_AND_COMMUNITY.md`](docs/RESEARCH_GEMINI4_AND_COMMUNITY.md) 与 [`docs/decisions-injection-radar.md`](docs/decisions-injection-radar.md)。
 
 ---
 
-## 一、仓库、目录与持久化映射
+## 零、其他 AI 零上下文直接接手速查（开工前必读 4 条铁律）
 
-| 角色 | 路径 / 地址 | 说明 |
+1. **严禁在仓库根目录创建 `AGENTS.md` / `GEMINI.md` 或 `rules/`**：
+   - 本仓库根目录即 Antigravity 原生插件包（含 `plugin.json`）。根目录放 `AGENTS.md` 会被 `agy plugin validate --strict` 判为警告失败；放入 `rules/AGENTS.md` 则会作为全局常驻规则注入用户所有开发会话，破坏 `Tech` 模式 **0 Token 零打扰**承诺。开发规约统一写在 [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md)。
+2. **20 KB (`20,480 B`) 单文件硬门禁与当前高水位预警**：
+   - 全仓文件受 `.git/hooks/pre-commit` 与 `scripts/selftest.mjs` 双重校验，必须为 **无 BOM UTF-8 + 纯 LF (`\n`) + `< 20,480 B`**，且禁建 `.github/workflows/`（本机静默 PAT 无 `workflow` scope）。
+   - **高水位文件预警**：`scripts/core_state.mjs` 当前已达 **`20,226 B`**（仅余 254 B），`sidecars/panel/radar_classifier.mjs` (`18.1 KB`)、`sidecars/panel/cdp_cleaner.mjs` (`18.0 KB`)。**后续新增任何状态或清洗功能，必须拆分为独立新模块（如 `scripts/state_*.mjs`）导入，严禁往 `core_state.mjs` 继续堆代码**。
+3. **三目录拓扑与测试物理隔离**：
+   - 改代码在工作区 `D:\AI\workspaces\gemini-rp-studio`；改完必须运行 `node ./scripts/sync_host.mjs` 镜像同步至宿主运行目录 `C:\Users\Administrator\.gemini\config\plugins\gemini-rp-studio`；
+   - 用户真实运行配置与校准密钥位于外部 `C:\Users\Administrator\.gemini\antigravity\plugin_data\gemini-rp-studio\`（`state.json`、`sessions.json`、`radar_secret.json`、`prompts/`）；**任何测试必须设置 `RP_STUDIO_DATA_DIR=<临时目录>`，严禁触碰正式 `PLUGIN_DATA`**。
+4. **Sidecar 修改后的生效方式**：
+   - 前端静态资产（`index.html`、`styles.css`、`app.js`、`radar_ui.js`）每次请求均实时读盘且 `Cache-Control: no-store`，重开右侧面板或刷新 `plugin://` `iframe.src` 即刻生效；
+   - 若修改了后端常驻文件（`main.mjs`、`radar_*.mjs`、`cdp_cleaner.mjs`），同步至宿主目录后若右侧面板当前处于收起休眠态，下次点开面板即自动拉起新进程；若面板正处于打开运行态，变更 `plugin.json`（如版本号）或关闭面板再重开即由宿主重启新后端。
+
+---
+
+## 一、仓库、目录与核心模块职责/时限总表
+
+| 模块路径 | 核心职责 | 关键时限 / 容量 / 门控参数 |
 | :--- | :--- | :--- |
-| **GitHub 远端仓库** | `https://github.com/xly2333/gemini-rp-studio` | `Public`（MIT 协议，主分支 `main`，支持 `agy plugin validate/install` 直连校验） |
-| **本地开发工作区** | `D:\AI\workspaces\gemini-rp-studio` | Git 主仓，含 `.git/hooks/pre-commit`（20 KB + 密钥门禁）、`selftest.mjs`、`sync_host.mjs` |
-| **宿主插件安装目录** | `C:\Users\Administrator\.gemini\config\plugins\gemini-rp-studio` | Antigravity 实时加载目录（由 `node ./scripts/sync_host.mjs` 一键镜像同步） |
-| **用户持久化数据目录** | `C:\Users\Administrator\.gemini\antigravity\plugin_data\gemini-rp-studio` | 存放 `state.json`、`sessions.json`（200 会话 LRU）、可选 `radar_secret.json`（`0600` 校准密钥）与自定义 `prompts/`，重装不丢 |
+| `hooks.json` + `scripts/pre_invoke.mjs` | 模型调用前 `PreInvocation` 差量注入钩子 | 钩子超时 **`5s`**；仅 `invocationNum === 0` 执行；同会话 16 位 SHA-256 指纹未变 **`< 5ms`** 秒退 `{}` |
+| `scripts/core_state.mjs` | 跨进程 `PLUGIN_DATA` 对齐、词库拼装、原子写盘与排他锁 | `.lock` `O_EXCL` 排他锁（每次退避 `12ms` × 20 次，**`3s`** 陈旧死锁自动回收）；`renameSync` 5 次退避重试；会话指纹 LRU 上限 **`200`** 条；自动对冲徽章有效期 **`10min`** |
+| `scripts/ctl.mjs` + `skills/{rp,spacer}/` | `/rp`、`/spacer` 斜杠技能与终端统一 CLI 控制器 | 实时读写同一份 `PLUGIN_DATA/state.json`，支持 `--json` 输出 |
+| `sidecars/panel/main.mjs` | `sidecar_sdk` 右侧面板 HTTP/API 服务与跨站防护 | 拦截 `sec-fetch-site: cross-site` 与非 `plugin://`/非回环 `Origin`（`403`）；`GET /api/state` 首屏异步非阻塞；快捷方式 PowerShell 超时 **`8s`**（`windowsHide: true`） |
+| `sidecars/panel/cdp_cleaner.mjs` | 免改 `app.asar` 的本地 CDP 实时 `@@` 隐身与干净复制守护 | 每 **`3s`** 轮询 `DevToolsActivePort`；`/json/version` **`800ms`** 超时 + **`15s`** 失败负缓存；`/json/list` **`1s`** 超时；WS 执行 **`1.5s`** 超时；流式末尾半字符 **`120ms`** 延迟重检（单节点上限 **`3`** 次） |
+| `sidecars/panel/radar_log_scanner.mjs` | 第一层雷达：`language_server.log` 与 CLI 日志只读字节尾扫 | 冷启动最多截取末尾 **`256 KB`**，单次最多读 **`512 KB`**，环形事件池 **`120`** 条，支持 `inode` 与截断轮转归零；当前步严格归属窗 **`[startedAt - 1s, completedAt + 3s]`** |
+| `sidecars/panel/radar_secret.mjs` | 可选免费 AI Studio Key `0600` 隔离存储与 `:countTokens` | 密钥存 `PLUGIN_DATA/radar_secret.json`（前端仅收 `***尾号`）；按 `dataDirHash + convId + stepIdx + textHash` 内存 LRU 缓存 **`64`** 条；外网请求 **`1.5s`** 超时回退本地估算 |
+| `sidecars/panel/radar_classifier.mjs` + `radar_engine.mjs` | 第二层雷达：五重干扰剔除步进差分与分级自动对冲调度 | 每 **`4s`** 单飞锁（`refreshInFlight`）扫描；宿主时间信封基线初始 **`34t`**（`[20..48]` 动态平滑）；`Tech` 态绝对豁免；单步去重池 **`512`** 条，会话跟踪池 **`200`** 条 |
+| `sidecars/panel/{index.html,styles.css,app.js,radar_ui.js}` | `plugin://` 协议兼容的四档 `@container` 自适应工作台 | 经典脚本 + `/preload.js` + `X-Sidecar-Token`；每 **`4s`** 轮询配单调 `mutationSeq` 防旧快照闪回；容器断点 `<480px` / `480px` / `680px` / `1060px` |
+| `scripts/{selftest.mjs,selftest_radar.mjs,sync_host.mjs}` | 零依赖 `14/14` 正反向自检与双目录 SHA-256 镜像同步器 | 全程强制使用临时 `RP_STUDIO_DATA_DIR` 隔离 |
 
 ---
 
-## 二、版本里程碑与关键修复记录
+## 二、版本里程碑与关键提交历史（`main` 分支）
 
 | 提交 | 核心变更与解决的问题 |
 | :--- | :--- |
-| `b215f32` | 初始完整交付：三态工作流（`tech`/`rp_lite`/`rp_full`）、0–3 档中文插桩、`softMetaphor` 软过审、16 位 SHA-256 会话差量 `PreInvocation` 钩子、四档 `@container` 自适应右侧面板、本地 CDP `:54517` 实时 `@@` 隐身与干净复制守护、`/rp` 与 `/spacer` 斜杠技能 |
-| `e839055` | **修复宿主 `plugin://` 协议下面板按钮失灵**：移除 `index.html` 中在 `plugin://` 自定义协议下因丢失 `Referer` `?token=` 而报 `401` 的 `<script type="module">`，改用 `/preload.js` + 经典 IIFE `<script src="/app.js">`，并在 `cdp_cleaner.mjs` 显式豁免 `plugin://` 目标 |
-| `1403081` | **消除面板首开点击延迟与增强令牌兼容**：将 `main.mjs` 中 `powershell.exe` 快捷方式检测从阻塞式 `execFileSync` 升级为异步 `execFile`，并在 `app.js` 显式附带 `X-Sidecar-Token` 请求头 |
-| `6e8b252` | 工作区标准化收口：新增 `HANDOFF.md`、`docs/ENGINEERING_RULES.md`、`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`、`scripts/selftest.mjs` 与 `scripts/sync_host.mjs` |
-| `HEAD`（`v1.1.0`） | **实装双层 `Injection Radar`（隐式注入与宿主风控雷达）并归档全部一手调研**：新增 `radar_log_scanner.mjs`（`language_server.log` 字节偏移增量扫描 + 时间窗门控）、`radar_secret.mjs`（可选免费 AI Studio Key `:countTokens` 单步缓存校准）、`radar_engine.mjs`（五重干扰剔除账单步进差分 + `Tech` 豁免单步去重分级自动对冲）、`radar_ui.js` 及 `selftest_radar.mjs`，完整收录 `BV1SUsh6TEoK` 与 628 条社区实测报告 |
+| `b215f32` | `v1.0.0` 初始交付：三态工作流、0–3 档中文插桩、`softMetaphor`、16 位指纹 `PreInvocation` 钩子、四档 `@container` 自适应面板、CDP `:54517` 实时隐身与干净复制、`/rp` 与 `/spacer` 斜杠技能 |
+| `e839055` | 修复宿主 `plugin://` 自定义协议下面板失灵：移除丢失 query `Referer` 触发 `401` 的 `<script type="module">`，改用 `/preload.js` + 经典 IIFE 脚本，并在 `cdp_cleaner` 显式跳过 `plugin://` |
+| `1403081` | 面板首开零阻塞：将快捷方式检测升级为异步 `execFile`，前端显式携带 `X-Sidecar-Token` |
+| `6e8b252` | 工作区标准化收口：建立 `HANDOFF.md`、`docs/ENGINEERING_RULES.md`、`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`、`selftest.mjs` 与 `sync_host.mjs` |
+| `c423920` | `v1.1.0` 实装双层 `Injection Radar`（`language_server.log` 增量尾扫 + 账单步进差分 + 可选 Key `:countTokens` 校准 + `Tech` 豁免分级自动对冲）并完整归档 `BV1SUsh6TEoK` 与 628 条社区调研文档 |
+| `7dcf4a9` | 修复面板 CSS `[hidden]` 被 `.radar-mitigation-bar { display: flex }` 覆盖显示空边框的视觉缺陷 |
+| `cb11854` | 完成三卷 `Carbon + High` 全仓对抗审计加固：补齐 `.lock` 跨进程排他锁、Sidecar 跨站 `403` 防护、前端 `mutationSeq` 防轮询闪回、`__ANTIGRAVITY_SIDECAR_CONFIG__` 令牌提取、跨目录缓存隔离与日志 `inode` 轮转清理（`14/14` 自检全绿） |
 
 ---
 
-## 三、核心踩坑结论速查（详见 `docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`）
+## 三、标准修改、验收与发布一键闭环命令
 
-1. **右侧栏 `plugin://` 协议禁 ES Module 外链脚本**：宿主 `plugin://gemini-rp-studio--panel-<port>/?token=...` 依赖 `Referer` 或 `X-Sidecar-Token` 鉴权；`<script type="module" src="/app.js">` 在自定义 scheme 下不带 query Referer 会必现 `401 Unauthorized`。必须用经典 `<script>` + `/preload.js`。
-2. **跨进程 `PLUGIN_DATA` 环境变量不对称**：宿主仅给 Hook 注入 `PLUGIN_DATA`，给 Sidecar 注入的是 `ANTIGRAVITY_EXECUTABLE_DATA_DIR`，CLI 则两者皆无。统一由 `core_state.mjs` 的 `resolveDataDir()` 通过 `tmpdir` 作用域指针与目录反推对齐到 `~/.gemini/antigravity/plugin_data/gemini-rp-studio`。
-3. **CDP `/json/version` 识别与自豁免**：Antigravity 2.43.1 的 `/json/version` 中 `Antigravity` 字样在 `User-Agent` 而非 `Browser` 字段；枚举 `/json/list` 时必须跳过 `data:`、`devtools://` 与 `plugin://` 侧栏扩展，配合 `data-rp-studio-panel="true"` 防止误洗自身预览框。
-4. **`PreInvocation` 防抖与严格 protojson**：`invocationNum > 0`（工具回调后模型续写）必须直接输出 `{}`；`stdout` 顶层仅允许 `injectSteps` 与可选 `terminationBehavior`，且 `systemMessage` 必须是双层嵌套对象。
-5. **外审报错必先回滚**：若某轮触发外审截断或拒答，必须先在聊天界面删除/回滚报错那一轮消息再开 `Spacer 2/1` 或 `softMetaphor` 重试，切勿带着拒答记录继续追问。
-
----
-
-## 四、日常运维、自检与发布命令
-
-在 `D:\AI\workspaces\gemini-rp-studio` 下执行：
+在 `D:\AI\workspaces\gemini-rp-studio` 下按顺序执行（PowerShell 5.1 禁 `&&`）：
 
 ```powershell
-# 1. 运行内置全量防回归自检（隔离临时目录，不改正式 state.json）
+# 1. 运行内置 14/14 全量防回归与雷达正反向反证自检（自动检查 <20KB / 无 BOM / 纯 LF）
 node ./scripts/selftest.mjs
+if ($LASTEXITCODE -ne 0) { throw 'selftest failed' }
 
-# 2. 将工作区改动同步至本机宿主插件目录并校验 SHA-256 一致性
+# 2. 将工作区镜像同步至本机宿主目录并逐文件核对 SHA-256 一致性
 node ./scripts/sync_host.mjs
 node ./scripts/sync_host.mjs --check
+if ($LASTEXITCODE -ne 0) { throw 'host sync mismatch' }
 
-# 3. 运行官方严格插件校验（必须 0 errors, 0 warnings）
+# 3. 运行官方严格模式插件静态校验（必须 0 errors, 0 warnings）
 agy plugin validate --strict "D:\AI\workspaces\gemini-rp-studio"
 agy plugin validate --strict "C:\Users\Administrator\.gemini\config\plugins\gemini-rp-studio"
 
-# 4. 查看或复位当前真实运行档位（例如试玩后切回纯开发零打扰态）
+# 4. 查看或复位本机真实运行状态
 node ./scripts/ctl.mjs status
 node ./scripts/ctl.mjs profile tech
 node ./scripts/ctl.mjs spacer 0
 
-# 5. 检查 / 开启 / 撤销桌面快捷方式 --remote-debugging-port=0
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/enable_cdp_shortcut.ps1 -StatusOnly
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/enable_cdp_shortcut.ps1
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./scripts/enable_cdp_shortcut.ps1 -Undo
-
-# 6. 静默推送至 GitHub
+# 5. 提交并通过本机 GCM 静默推送至 GitHub（需用户确认后执行 push）
 $env:GIT_TERMINAL_PROMPT = '0'; $env:GCM_INTERACTIVE = 'never'
 & "D:\AI\runtimes\git\cmd\git.exe" push origin main
+agy plugin validate --strict "https://github.com/xly2333/gemini-rp-studio"
 ```
 
 ---
 
-## 五、回滚与停用指南
+## 四、回滚与故障应急
 
-- **临时切回纯客观工程态（不停用插件）**：面板点选 `Tech` + `Spacer 0`，或在任意对话输入 `/rp tech` 与 `/spacer 0`（0 注入、0 额外 Token）。
-- **停用或启用整个插件**：在 Antigravity 打开 `customization://gemini-rp-studio` 页面一键关闭/开启（实时生效）。
-- **重置全部自定义状态与词库**：删除 `C:\Users\Administrator\.gemini\antigravity\plugin_data\gemini-rp-studio\` 目录（或在面板「在线词库微调」点击「全部重置」并切回 `Tech`）。
+- **切回 0 干扰纯开发态**：面板点 `Tech` + `Spacer 0`，或对话内输入 `/rp tech` 与 `/spacer 0`。
+- **停用整个插件**：在客户端打开 `customization://gemini-rp-studio` 一键关闭（实时生效）。
+- **清空所有运行时状态、校准密钥与微调词库**：删除 `C:\Users\Administrator\.gemini\antigravity\plugin_data\gemini-rp-studio\` 目录（下次运行自动按出厂默认重建）。

@@ -70,10 +70,11 @@ gemini-rp-studio/
 │   ├── mod_preflight_cot.txt
 │   └── policy_anchor.txt
 ├── scripts/
-│   ├── core_state.mjs                       # 跨进程 PLUGIN_DATA 对齐、拼装、原子写盘与指纹核心
+│   ├── core_state.mjs                       # 跨进程 PLUGIN_DATA 对齐、拼装、原子写盘与排他锁核心
 │   ├── pre_invoke.mjs                       # PreInvocation 差量状态机
 │   ├── ctl.mjs                              # CLI 统一控制器
-│   ├── selftest.mjs                         # 零依赖全量防回归自检套件
+│   ├── selftest.mjs                         # 零依赖 10/10 基础防回归自检入口（级联调用雷达套件）
+│   ├── selftest_radar.mjs                   # 零依赖 4/4 双层雷达与自动对冲正反向自检套件
 │   ├── sync_host.mjs                        # 工作区 -> 宿主插件目录镜像同步与 SHA-256 校验器
 │   ├── enable_cdp_shortcut.ps1              # Windows 快捷方式开启/撤销 --remote-debugging-port=0
 │   └── patch_asar_fallback.mjs              # 无调试端口环境下的可选离线 app.asar 补丁脚本
@@ -132,7 +133,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemin
 node ./scripts/ctl.mjs status
 node ./scripts/ctl.mjs profile <tech|rp_lite|rp_full>
 node ./scripts/ctl.mjs spacer <0|1|2|3> [delimiter]
-node ./scripts/ctl.mjs toggle <pacingAutonomy|omniPhysics|proseDedup|softMetaphor|headerBar|preflightCot|badge|cdp> [on|off]
+node ./scripts/ctl.mjs toggle <pacingAutonomy|omniPhysics|proseDedup|softMetaphor|headerBar|preflightCot|badge|cdp|autoMitigate> [on|off]
 node ./scripts/ctl.mjs pov <hybrid|3rd|2nd|1st>
 node ./scripts/ctl.mjs anchor <system|user|off>
 node ./scripts/ctl.mjs reanchor
@@ -147,6 +148,18 @@ node ./scripts/sync_host.mjs --check
 # 官方插件严格静态校验 / Official strict plugin validation
 agy plugin validate --strict .
 ```
+
+---
+
+## AI 零上下文接手与技术契约索引 / AI Handoff & Deep Docs
+
+其他 AI 代理接手维护或二开本仓库时，请直接按以下顺序阅读（**注意：原生插件根目录禁放 `AGENTS.md`，开发红线位于 `docs/ENGINEERING_RULES.md`**）：
+
+1. [`HANDOFF.md`](HANDOFF.md) — 零上下文接手 4 条铁律（含 `core_state.mjs` 20 KB 高水位拆分预警）、全模块职责与超时/容量参数总表、提交演进史与一键验收命令。
+2. [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) — 硬性开发红线、三目录隔离拓扑与 `14/14` 防回归门禁清单。
+3. [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) — Antigravity `v2.43.1` 宿主底层契约（`protojson`、`plugin://` 鉴权、`app.asar` 与 CDP `:54517` 探活规范）。
+4. [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md) — 6 大生命周期钩子全表、`language_server.log` 本地审查捕获与相邻账单步进差分（$\Delta P - \Delta E$）数学模型。
+5. [`docs/RESEARCH_GEMINI4_AND_COMMUNITY.md`](docs/RESEARCH_GEMINI4_AND_COMMUNITY.md) & [`docs/decisions-injection-radar.md`](docs/decisions-injection-radar.md) — Gemini 4 三道防线调研基线、628 条社区实测情报与 `/grill` 架构决策记录。
 
 ---
 

@@ -17,6 +17,7 @@
 
 - 全部源码、配置、词库、PowerShell 与文档一律 **无 BOM UTF-8 + 纯 LF (`\n`)**。
 - 单文件严格 **`< 20,480 B` (20 KB)**，由 `.git/hooks/pre-commit` 与 `scripts/selftest.mjs` 双重拦截；超限必须拆模块，严禁 `--no-verify` 绕过。
+- **`core_state.mjs` 体积封顶红线**：`scripts/core_state.mjs` 当前已达 `20,226 B` 水位，后续新增任何辅助逻辑必须拆分为独立子模块（如 `scripts/state_*.mjs`），严禁继续向 `core_state.mjs` 追加代码。
 - **禁建 `.github/workflows/`**：本机 GitHub 静默 PAT 未勾选 `workflow` scope，新增 workflow 文件会导致 `git push` 被远端拒绝。
 - 提交或修改前先搜索 `scripts/core_state.mjs` 已有状态与词库函数，同一业务规则只保留一处事实源。
 
@@ -31,7 +32,8 @@
 | **CDP 守护豁免自身与侧栏扩展**（禁洗掉面板预览框或其它 `plugin://` 视图的 `@@`） | `cdp_cleaner.mjs` 过滤 `plugin://` + `index.html` `data-rp-studio-panel="true"`，`selftest.mjs` 实测跳过 |
 | **`PreInvocation` 防抖与严格 protojson**（`invocationNum > 0` 必退 `{}`，禁多余顶层键，双层 `systemMessage`） | `scripts/selftest.mjs` 启动真实子进程覆盖 10 项状态机流转 |
 | **`prompts/*` 分词洁净度**（正向电报流 `key -> value`，禁传统越狱词，禁单词间 `/` 与 `+` 粘连） | `scripts/selftest.mjs` 逐文件扫描全部 10 个词库 |
-| **`Injection Radar` 防误报与自动对冲护栏**（`Tech` 态豁免、工具/技能轮豁免、长输入无 Key 防假 `+55`、日志时间窗防跨窗串台、单步去重、密钥 `0600` 零明文泄露） | `scripts/selftest_radar.mjs`（由 `selftest.mjs` 自动串联执行 4 大正反向套件） |
+| **`Injection Radar` 防误报与自动对冲护栏**（`Tech` 态豁免、工具/技能轮豁免、长输入无 Key 防假 `+55`、日志 `inode` 轮转与时间窗防跨窗串台、单步去重、密钥 `0600` 跨目录缓存隔离零明文泄露） | `scripts/selftest_radar.mjs`（由 `selftest.mjs` 自动串联执行，共 `14/14` 正反向套件） |
+| **跨进程文件锁、跨站 `403` 防护与前端防闪回**（`state.json`/`sessions.json` `.lock` 排他锁、`isTrustedSidecarRequest` 拦 `cross-site`、`mutationSeq` 丢弃过时轮询、`[hidden]` `!important` 防 flex 覆盖） | `core_state.mjs` + `main.mjs` + `app.js` + `styles.css` + `selftest.mjs` 容错套件 |
 
 ## 4. 一键验收与同步命令
 
