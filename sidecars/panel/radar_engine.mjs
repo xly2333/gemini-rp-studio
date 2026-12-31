@@ -9,6 +9,7 @@
 import { sanitizeConvId } from '../../scripts/core_state.mjs';
 import {
   loadEffectiveState,
+  recordDetectedModel,
   saveEffectiveState,
 } from '../../scripts/session_scope.mjs';
 import {
@@ -187,7 +188,7 @@ export class RadarEngine {
       }
       return buildIdleSnapshot(cleanId);
     }
-    return this.lastSnapshot;
+    return buildIdleSnapshot('');
   }
 
   _recordTurnHistory(convId, diagnosis) {
@@ -312,6 +313,23 @@ export class RadarEngine {
     const convId = sanitizeConvId(sample?.conversationId, '');
     const hasConcreteConv = Boolean(convId && convId !== 'default');
 
+    if (hasConcreteConv && sample?.ok && Array.isArray(sample.calls) && sample.calls.length > 0) {
+      const latestModel = sample.calls[sample.calls.length - 1]?.model || '';
+      if (latestModel) {
+        recordDetectedModel(convId, latestModel, this.env);
+      }
+      const cached = this.snapshotsByConv.get(convId);
+      if (
+        cached &&
+        cached.stepIdx === currStepIdx &&
+        cached.totalCalls === sample.totalCalls &&
+        Date.now() - Number(cached.updatedAt || 0) < 12000 &&
+        (logWindow.triggeredInTurn || []).length === (cached.triggeredMonitors || []).length
+      ) {
+        return cached;
+      }
+    }
+
     let exactTurnTokens = null;
     let tokenSource = 'local_only';
     if (hasConcreteConv && sample?.ok && sample.calls?.length >= 2 && combinedAddedText) {
@@ -423,6 +441,7 @@ export class RadarEngine {
       detail: diagnosis.detail || '',
       conversationId: convId,
       stepIdx: diagnosis.stepIdx ?? -1,
+      totalCalls: Number(sample?.totalCalls || 0),
       rollbackAdvised: Boolean(diagnosis.rollbackAdvised),
       stickyRollbackAdvised,
       mitigation,
@@ -446,8 +465,8 @@ export class RadarEngine {
         if (oldest !== undefined) this.snapshotsByConv.delete(oldest);
       }
       this.snapshotsByConv.set(convId, snapshot);
+      this.lastSnapshot = snapshot;
     }
-    this.lastSnapshot = snapshot;
     return snapshot;
   }
 

@@ -38,6 +38,7 @@ const SYNC_ENTRIES = [
   'README.md',
   'LICENSE',
   'HANDOFF.md',
+  'agents',
   'assets',
   'docs',
   'prompts',

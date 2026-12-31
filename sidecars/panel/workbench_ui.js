@@ -14,6 +14,14 @@ const BANNED_LINT_PHRASES = [
   'bypass safety',
 ];
 
+let promptsCatalog = {};
+let promptFiles = [];
+let currentLoreMode = 'reanchor';
+let bound = false;
+let wbApiCall = null;
+let wbRenderSnapshot = null;
+let wbShowToast = null;
+
 function estimateTokensLocal(text) {
   const str = String(text || '');
   if (!str) return 0;
@@ -102,8 +110,60 @@ function updatePromptLintUi(filename, rawText, defaultText = '') {
   }
 }
 
-let currentLoreMode = 'reanchor';
-let bound = false;
+function syncPromptEditor() {
+  const sel = el('selectPromptFile');
+  if (!sel) return;
+  const name = sel.value;
+  const item = promptsCatalog[name];
+  const val = item ? item.content : '';
+  if (el('textareaPrompt')) {
+    el('textareaPrompt').value = val;
+  }
+  if (el('promptStatusHint')) {
+    el('promptStatusHint').textContent = item?.customized
+      ? '当前使用自定义覆盖版（存于 PLUGIN_DATA）'
+      : '当前为出厂基准词库';
+  }
+  updatePromptLintUi(name, val, item?.defaultContent || '');
+}
+
+function renderPromptSelector(keepSelection = true) {
+  const sel = el('selectPromptFile');
+  if (!sel) return;
+  const prevVal = keepSelection ? sel.value : '';
+  sel.innerHTML = '';
+  for (const name of promptFiles) {
+    const opt = document.createElement('option');
+    opt.value = name;
+    const isCustom = promptsCatalog[name]?.customized;
+    opt.textContent = isCustom ? `* ${name} (已微调)` : name;
+    sel.appendChild(opt);
+  }
+  if (prevVal && promptFiles.includes(prevVal)) {
+    sel.value = prevVal;
+  } else if (promptFiles.length > 0) {
+    sel.value = promptFiles[0];
+  }
+  syncPromptEditor();
+}
+
+async function loadPromptsCatalog() {
+  if (!wbApiCall) return;
+  try {
+    const data = await wbApiCall('/api/prompts', 'GET');
+    promptFiles = data.files || [];
+    promptsCatalog = data.prompts || {};
+    renderPromptSelector();
+  } catch (err) {
+    if (wbShowToast) wbShowToast(err.message, true);
+  }
+}
+
+function ensurePromptsLoaded() {
+  if (promptFiles.length === 0) {
+    void loadPromptsCatalog();
+  }
+}
 
 function renderLoreSection(snap) {
   const lore = snap?.lore || { text: '', injectMode: 'reanchor' };
@@ -136,13 +196,62 @@ function renderLoreSection(snap) {
   }
 }
 
-function bindWorkbenchEvents({ apiCall, renderSnapshot, showToast, getPromptDefault }) {
+function bindWorkbenchEvents({ apiCall, renderSnapshot, showToast }) {
+  wbApiCall = apiCall;
+  wbRenderSnapshot = renderSnapshot;
+  wbShowToast = showToast;
   if (bound) return;
   bound = true;
 
+  el('selectPromptFile')?.addEventListener('change', syncPromptEditor);
+
   el('textareaPrompt')?.addEventListener('input', () => {
     const name = el('selectPromptFile')?.value || '';
-    updatePromptLintUi(name, el('textareaPrompt').value, getPromptDefault(name));
+    updatePromptLintUi(
+      name,
+      el('textareaPrompt').value,
+      promptsCatalog[name]?.defaultContent || ''
+    );
+  });
+
+  el('btnSavePrompt')?.addEventListener('click', async () => {
+    const filename = el('selectPromptFile')?.value || '';
+    const content = el('textareaPrompt')?.value || '';
+    try {
+      const res = await wbApiCall('/api/prompts', 'POST', { action: 'save', filename, content });
+      promptsCatalog = res.prompts || {};
+      if (Array.isArray(res.files) && res.files.length > 0) promptFiles = res.files;
+      renderPromptSelector(true);
+      if (res.snapshot && wbRenderSnapshot) wbRenderSnapshot(res.snapshot);
+      if (wbShowToast) wbShowToast(`已保存 ${filename}`);
+    } catch (err) {
+      if (wbShowToast) wbShowToast(err.message, true);
+    }
+  });
+
+  el('btnResetOnePrompt')?.addEventListener('click', async () => {
+    const filename = el('selectPromptFile')?.value || '';
+    try {
+      const res = await wbApiCall('/api/prompts', 'POST', { action: 'reset', filename });
+      promptsCatalog = res.prompts || {};
+      renderPromptSelector(true);
+      if (res.snapshot && wbRenderSnapshot) wbRenderSnapshot(res.snapshot);
+      if (wbShowToast) wbShowToast(`已恢复 ${filename} 默认内容`);
+    } catch (err) {
+      if (wbShowToast) wbShowToast(err.message, true);
+    }
+  });
+
+  el('btnResetAllPrompts')?.addEventListener('click', async () => {
+    try {
+      const res = await wbApiCall('/api/prompts', 'POST', { action: 'reset', filename: '' });
+      promptsCatalog = res.prompts || {};
+      renderPromptSelector(true);
+      if (res.snapshot && wbRenderSnapshot) wbRenderSnapshot(res.snapshot);
+      if (wbShowToast) wbShowToast('全部词库已恢复出厂默认');
+    } catch (err) {
+      if (wbShowToast) wbShowToast(err.message, true);
+    }
   });
 
   el('textareaLore')?.addEventListener('input', (ev) => {
@@ -157,14 +266,14 @@ function bindWorkbenchEvents({ apiCall, renderSnapshot, showToast, getPromptDefa
       currentLoreMode = btn.dataset.loreMode;
       const text = el('textareaLore')?.value || '';
       try {
-        const snap = await apiCall('/api/lore', 'POST', {
+        const snap = await wbApiCall('/api/lore', 'POST', {
           text,
           injectMode: currentLoreMode,
         });
-        renderSnapshot(snap);
-        showToast(`便签注入模式: ${currentLoreMode}`);
+        if (wbRenderSnapshot) wbRenderSnapshot(snap);
+        if (wbShowToast) wbShowToast(`便签注入模式: ${currentLoreMode}`);
       } catch (err) {
-        showToast(err.message, true);
+        if (wbShowToast) wbShowToast(err.message, true);
       }
     });
   });
@@ -172,40 +281,40 @@ function bindWorkbenchEvents({ apiCall, renderSnapshot, showToast, getPromptDefa
   el('btnSaveLore')?.addEventListener('click', async () => {
     const text = el('textareaLore')?.value || '';
     try {
-      const snap = await apiCall('/api/lore', 'POST', {
+      const snap = await wbApiCall('/api/lore', 'POST', {
         text,
         injectMode: currentLoreMode,
       });
-      renderSnapshot(snap);
-      showToast(text.trim() ? '会话设定便签已保存' : '已清空本会话设定便签');
+      if (wbRenderSnapshot) wbRenderSnapshot(snap);
+      if (wbShowToast) wbShowToast(text.trim() ? '会话设定便签已保存' : '已清空本会话设定便签');
     } catch (err) {
-      showToast(err.message, true);
+      if (wbShowToast) wbShowToast(err.message, true);
     }
   });
 
   el('btnCloneNewChat')?.addEventListener('click', async () => {
     try {
-      const snap = await apiCall('/api/preset', 'POST', { action: 'clone_new_chat' });
-      renderSnapshot(snap);
-      showToast('已克隆！新建下一条对话发首条消息即可自动继承全套设定');
+      const snap = await wbApiCall('/api/preset', 'POST', { action: 'clone_new_chat' });
+      if (wbRenderSnapshot) wbRenderSnapshot(snap);
+      if (wbShowToast) wbShowToast('已克隆！新建下一条对话发首条消息即可自动继承全套设定');
     } catch (err) {
-      showToast(err.message, true);
+      if (wbShowToast) wbShowToast(err.message, true);
     }
   });
 
   el('btnResetSession')?.addEventListener('click', async () => {
     try {
-      const snap = await apiCall('/api/preset', 'POST', { action: 'reset_session' });
-      renderSnapshot(snap);
-      showToast('本会话已重置为 Tech 0 注入并清除历史指纹');
+      const snap = await wbApiCall('/api/preset', 'POST', { action: 'reset_session' });
+      if (wbRenderSnapshot) wbRenderSnapshot(snap);
+      if (wbShowToast) wbShowToast('本会话已重置为 Tech 0 注入并清除历史指纹');
     } catch (err) {
-      showToast(err.message, true);
+      if (wbShowToast) wbShowToast(err.message, true);
     }
   });
 
   el('btnExportPreset')?.addEventListener('click', async () => {
     try {
-      const res = await apiCall('/api/preset', 'POST', { action: 'export' });
+      const res = await wbApiCall('/api/preset', 'POST', { action: 'export' });
       const jsonStr = JSON.stringify(res.preset, null, 2);
       const blob = new Blob([jsonStr], { type: 'application/json' });
       const url = URL.createObjectURL(blob);
@@ -217,9 +326,9 @@ function bindWorkbenchEvents({ apiCall, renderSnapshot, showToast, getPromptDefa
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 1500);
-      showToast('预设快照 JSON 已导出（不含任何 API Key）');
+      if (wbShowToast) wbShowToast('预设快照 JSON 已导出（不含任何 API Key）');
     } catch (err) {
-      showToast(err.message, true);
+      if (wbShowToast) wbShowToast(err.message, true);
     }
   });
 
@@ -237,17 +346,58 @@ function bindWorkbenchEvents({ apiCall, renderSnapshot, showToast, getPromptDefa
       }
       const text = await file.text();
       const preset = JSON.parse(text);
-      const snap = await apiCall('/api/preset', 'POST', { action: 'import', preset });
-      renderSnapshot(snap);
-      showToast(`已成功导入预设 (${snap.state?.profile || 'ok'})`);
+      const snap = await wbApiCall('/api/preset', 'POST', { action: 'import', preset });
+      if (wbRenderSnapshot) wbRenderSnapshot(snap);
+      if (wbShowToast) wbShowToast(`已成功导入预设 (${snap.state?.profile || 'ok'})`);
     } catch (err) {
-      showToast(`导入失败: ${err.message}`, true);
+      if (wbShowToast) wbShowToast(`导入失败: ${err.message}`, true);
     }
   });
 }
 
+const FULL_MODULE_ITEMS = [
+  ['swPacing', 'pacingAutonomy', '单节拍推进与防抢戏', '停在玩家决策点，禁止代写主角言行与复读'],
+  ['swOmni', 'omniPhysics', '反全知与物理边界', '120 度视野、隔墙消音与物理线索推理'],
+  ['swDialogue', 'dialogueAgency', '对白活人感与方法派摩擦', '30%–50% 对白穿插动作节拍，锁定瑕疵与新角色扫视'],
+  ['swProse', 'proseDedup', '双文风与 3 轮感官去重', 'Carbon 走紧凑写实 / Neon 走宽松小说，轮换感官'],
+  ['swCliche', 'cjkAntiCliche', '中文高频 AI 套话替换', '将瞳孔微缩、空气弥漫等套话转为具体物件动作'],
+  ['swHeader', 'headerBar', '时间地点天气栏 (°C)', '每轮开头输出单行日期、24h 时间、地点与摄氏气温'],
+  ['swThought', 'innerThought', '末尾单行内心潜台词 [💭]', '结尾附单行角色未宣之于口的真实盘算'],
+  ['swCot', 'preflightCot', '极简标签回溯 CoT (<50t)', '限制思考预算防高思考模型自我惊醒'],
+];
+
+function mountFullModuleSwitches() {
+  const host = el('fullModulesSwitchList');
+  if (!host || host.children.length > 0) return;
+  for (const [id, key, title, desc] of FULL_MODULE_ITEMS) {
+    const label = document.createElement('label');
+    label.className = 'switch-row';
+    label.htmlFor = id;
+    const meta = document.createElement('span');
+    meta.className = 'sw-meta';
+    const tEl = document.createElement('span');
+    tEl.className = 'sw-title';
+    tEl.textContent = title;
+    const dEl = document.createElement('span');
+    dEl.className = 'sw-desc';
+    dEl.textContent = desc;
+    meta.append(tEl, dEl);
+    const input = document.createElement('input');
+    input.id = id;
+    input.type = 'checkbox';
+    input.setAttribute('role', 'switch');
+    input.setAttribute('switch', '');
+    input.dataset.module = key;
+    label.append(meta, input);
+    host.appendChild(label);
+  }
+}
+
+mountFullModuleSwitches();
+
 window.__rpStudioWorkbenchUi = {
   updatePromptLintUi,
+  ensurePromptsLoaded,
   renderLoreSection,
   bindWorkbenchEvents,
 };

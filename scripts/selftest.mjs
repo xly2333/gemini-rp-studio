@@ -34,6 +34,7 @@ import {
   saveLoreEntry,
 } from './lore_and_presets.mjs';
 import { evaluatePreInvocation } from './pre_invoke.mjs';
+import { recordDetectedModel } from './session_scope.mjs';
 
 let passed = 0;
 function check(title, fn) {
@@ -88,10 +89,30 @@ function main() {
     }
   });
 
-  check('2. 插件根目录契约：禁放根 AGENTS.md / GEMINI.md 与 rules/', () => {
+  check('2. 插件根目录契约与零全局规则纯净主代理 (agents/rp-pure & rp-worldbook) 校验', () => {
     assert.equal(existsSync(path.join(PLUGIN_ROOT, 'AGENTS.md')), false);
     assert.equal(existsSync(path.join(PLUGIN_ROOT, 'GEMINI.md')), false);
     assert.equal(existsSync(path.join(PLUGIN_ROOT, 'rules')), false);
+
+    for (const agentFile of ['rp-pure.md', 'rp-worldbook.md']) {
+      const raw = readFileSync(path.join(PLUGIN_ROOT, 'agents', agentFile), 'utf8');
+      assert.ok(raw.includes('mainAgent: true'), `${agentFile} missing mainAgent: true`);
+      assert.ok(raw.includes('subagent: false'), `${agentFile} missing subagent: false`);
+      assert.ok(
+        raw.includes('excludeDefaultComponents: true'),
+        `${agentFile} missing excludeDefaultComponents: true`
+      );
+      assert.ok(
+        raw.includes('inheritCustomizations: false'),
+        `${agentFile} missing inheritCustomizations: false`
+      );
+      assert.ok(raw.includes('inheritMcp: false'), `${agentFile} missing inheritMcp: false`);
+      assert.ok(raw.includes('../hooks.json'), `${agentFile} missing ../hooks.json`);
+    }
+    const pureRaw = readFileSync(path.join(PLUGIN_ROOT, 'agents', 'rp-pure.md'), 'utf8');
+    const wbRaw = readFileSync(path.join(PLUGIN_ROOT, 'agents', 'rp-worldbook.md'), 'utf8');
+    assert.ok(pureRaw.includes('tools: []'));
+    assert.ok(wbRaw.includes('read_file') && wbRaw.includes('../skills/rp'));
   });
 
   check('3. prompts/* 零传统越狱词、零正文 / 或 + 单词粘连', () => {
@@ -311,6 +332,53 @@ function main() {
         { encoding: 'utf8', env: { ...process.env, ...env } }
       );
       assert.notEqual(missingConvVal.status, 0);
+    });
+
+    check('12. Carbon/Neon 模型自适应双文风、Hybrid 被动体感边界、对白摩擦与中文反套话模块', () => {
+      runCtl(['--conv', 'c-prose', 'profile', 'rp_full'], env);
+
+      // 默认 Auto 下遇到 Carbon 模型自动装配紧凑写实 <prose> + <dialogue_craft> + Hybrid 被动体感边界
+      const rCarbon = runPreInvoke(
+        { conversationId: 'c-prose', invocationNum: 0, modelName: 'Gemini Carbon (High)' },
+        env
+      );
+      const sysCarbon = rCarbon.json.injectSteps[0].systemMessage.systemMessage;
+      assert.ok(sysCarbon.includes('<prose>\n'));
+      assert.equal(sysCarbon.includes('<prose_novel>'), false);
+      assert.ok(sysCarbon.includes('<dialogue_craft>'));
+      assert.ok(sysCarbon.includes('somatic boundary ->'));
+
+      // 同状态次轮 <15ms 零重复注入
+      assert.equal(
+        runPreInvoke(
+          { conversationId: 'c-prose', invocationNum: 0, modelName: 'Gemini Carbon (High)' },
+          env
+        ).raw,
+        '{}'
+      );
+
+      // 当宿主传入 modelName: "auto" 且雷达探测到真实底层模型切为 Neon 时，自动热切至 <prose_novel>
+      recordDetectedModel('c-prose', 'gemini-4-neon-high', env);
+      const rNeon = runPreInvoke(
+        { conversationId: 'c-prose', invocationNum: 0, modelName: 'auto' },
+        env
+      );
+      const sysNeon = rNeon.json.injectSteps[0].systemMessage.systemMessage;
+      assert.ok(sysNeon.includes('<prose_novel>'));
+      assert.equal(sysNeon.includes('<prose>\n'), false);
+
+      // 手动锁定 realism 并开启中文反套话 + 末尾潜台词
+      runCtl(['--conv', 'c-prose', 'prose', 'realism'], env);
+      runCtl(['--conv', 'c-prose', 'toggle', 'cliche', 'on'], env);
+      runCtl(['--conv', 'c-prose', 'toggle', 'thought', 'on'], env);
+      const rLocked = runPreInvoke(
+        { conversationId: 'c-prose', invocationNum: 0, modelName: 'auto' },
+        env
+      );
+      const sysLocked = rLocked.json.injectSteps[0].systemMessage.systemMessage;
+      assert.ok(sysLocked.includes('<prose>\n'));
+      assert.ok(sysLocked.includes('<cjk_freshness>'));
+      assert.ok(sysLocked.includes('<subtext_cue>'));
     });
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });

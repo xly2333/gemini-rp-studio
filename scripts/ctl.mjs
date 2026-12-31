@@ -3,6 +3,7 @@ import {
   MODULE_KEYS,
   VALID_ANCHOR_ROLES,
   VALID_POVS,
+  VALID_PROSE_VARIANTS,
   assemblePromptPayload,
   getStatePaths,
   isValidDelimiter,
@@ -35,14 +36,21 @@ const MODULE_ALIASES = {
   omni: 'omniPhysics',
   physics: 'omniPhysics',
   omniphysics: 'omniPhysics',
+  dialogue: 'dialogueAgency',
+  dialogueagency: 'dialogueAgency',
   prose: 'proseDedup',
   dedup: 'proseDedup',
   prosededup: 'proseDedup',
+  cliche: 'cjkAntiCliche',
+  anticliche: 'cjkAntiCliche',
+  cjkanticliche: 'cjkAntiCliche',
   soft: 'softMetaphor',
   metaphor: 'softMetaphor',
   softmetaphor: 'softMetaphor',
   header: 'headerBar',
   headerbar: 'headerBar',
+  thought: 'innerThought',
+  innerthought: 'innerThought',
   cot: 'preflightCot',
   preflight: 'preflightCot',
   preflightcot: 'preflightCot',
@@ -53,6 +61,9 @@ const ROOT_BOOL_ALIASES = {
   showinlinebadge: 'showInlineBadge',
   cdp: 'cdpCleanerEnabled',
   cdpcleanerenabled: 'cdpCleanerEnabled',
+  decorator: 'uiDecoratorEnabled',
+  uidecorator: 'uiDecoratorEnabled',
+  uidecoratorenabled: 'uiDecoratorEnabled',
   automitigate: 'autoMitigate',
   mitigate: 'autoMitigate',
   radar: 'autoMitigate',
@@ -254,6 +265,18 @@ function main() {
         throw new Error(`Usage: node ./scripts/ctl.mjs pov <${VALID_POVS.join('|')}>`);
       }
       const next = saveEffectiveState(convId, { pov }, process.env, saveOpts);
+      console.log(formatSummary(next, convId, forceGlobal, asJson));
+      return;
+    }
+
+    if (cmd === 'prose' || cmd === 'prose-variant') {
+      const proseVariant = String(args[1] || '').trim().toLowerCase();
+      if (!VALID_PROSE_VARIANTS.includes(proseVariant)) {
+        throw new Error(
+          `Usage: node ./scripts/ctl.mjs prose <${VALID_PROSE_VARIANTS.join('|')}>`
+        );
+      }
+      const next = saveEffectiveState(convId, { proseVariant }, process.env, saveOpts);
       console.log(formatSummary(next, convId, forceGlobal, asJson));
       return;
     }

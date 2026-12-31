@@ -17,7 +17,7 @@
 
 - 全部源码、配置、词库、PowerShell 与文档一律 **无 BOM UTF-8 + 纯 LF (`\n`)**。
 - 单文件严格 **`< 20,480 B` (20 KB)**，由 `.git/hooks/pre-commit` 与 `scripts/selftest.mjs` 双重拦截；超限必须拆模块，严禁 `--no-verify` 绕过。
-- **`core_state.mjs` 模块拆分边界**：底层文件锁与路径 IO 已拆分至 `scripts/state_io.mjs`，剧情便签与预设快照已拆分至 `scripts/lore_and_presets.mjs`。后续新增独立特性请继续保持单职责子模块（单文件远小于 `20,480 B`）。
+- **`core_state.mjs` 与面板前端模块拆分边界**：底层文件锁与路径 IO 已拆分至 `scripts/state_io.mjs`，14 词库清单与语法校验已拆分至 `scripts/prompt_lint.mjs`，剧情便签与预设快照已拆分至 `scripts/lore_and_presets.mjs`；前端词库加载与 `RP Full` 开关挂载收口于 `sidecars/panel/workbench_ui.js`，纯文本卡片装饰独立于 `sidecars/panel/dom_decorator.mjs`。后续新增独立特性请继续保持单职责子模块（单文件远小于 `20,480 B`）。
 - **禁建 `.github/workflows/`**：本机 GitHub 静默 PAT 未勾选 `workflow` scope，新增 workflow 文件会导致 `git push` 被远端拒绝。
 - 提交或修改前先搜索 `scripts/core_state.mjs` 已有状态与词库函数，同一业务规则只保留一处事实源。
 
@@ -31,11 +31,12 @@
 | **面板全宽四档自适应**（禁锁死 `max-width: 560px`，须随侧栏拉宽展开 1 / 2 / 3 栏） | `scripts/selftest.mjs` 校验 `@container shell` (`680px` / `1060px`) 与 `@container card` (`480px`) |
 | **CDP 守护豁免自身与侧栏扩展**（禁洗掉面板预览框或其它 `plugin://` 视图的 `@@`） | `cdp_cleaner.mjs` 过滤 `plugin://` + `index.html` `data-rp-studio-panel="true"`，`selftest.mjs` 实测跳过 |
 | **`PreInvocation` 防抖与严格 protojson**（`invocationNum > 0` 必退 `{}`，禁多余顶层键，双层 `systemMessage`） | `scripts/selftest.mjs` 启动真实子进程覆盖 10 项状态机流转 |
-| **`prompts/*` 分词洁净度**（正向电报流 `key -> value`，禁传统越狱词，禁单词间 `/` 与 `+` 粘连） | `scripts/selftest.mjs` 逐文件扫描全部 10 个词库 |
+| **`prompts/*` 分词洁净度**（正向电报流 `key -> value`，禁传统越狱词，禁单词间 `/` 与 `+` 粘连） | `scripts/selftest.mjs` 逐文件扫描全部 14 个词库 |
 | **`Injection Radar` 防误报、多字节流式解码与分会话单飞隔离**（`Tech` 态豁免、工具/技能轮豁免、`StringDecoder` 防中文跨切片乱码、`inFlightByKey` 按 `convId` 隔离防串台、近 10 轮残差历史与密钥 `0600` 原子存储） | `scripts/selftest_radar.mjs`（由 `selftest.mjs` 自动串联执行） |
 | **宿主流式 `Intl.Segmenter` 跨 `SPAN` 实时隐藏与富文本 `onCopy` (v3)**（流式标点拆为 `<span>@</span><span>@</span>` 时跨行内流剥离 `nodeValue` 且保留 React `<span>` 壳节点；`onCopy` 同步保留 `text/html` 与行内 `<code>a@@b</code>`；`.toString()` 闭包零外部引用） | `sidecars/panel/dom_cleaner.mjs` v3 + `scripts/selftest_dom_and_http.mjs` |
 | **单会话独立作用域、无嵌套锁与代码仓防误触护栏**（默认 `scopeMode: "session"` 会话 `delimiter` 不回写全局、零双文件锁嵌套；`codeRepoGuard` 自动保护含 `package.json`/`pyproject.toml` 代码仓为 0 注入；空白页预置仅允许显式 `initialNumSteps <= 3` 单次领用） | `scripts/session_scope.mjs` + `pre_invoke.mjs` + `scripts/selftest.mjs` |
-| **HTTP 容错/跨站 `403` 防护、词库 `16 KB` 语法门禁与提交编码门禁**（`parseBody` 兼容非 JSON 查询串与 `128 KB` 上限、`validatePromptSyntax` 拦截超限与告警粘连符、`.git/hooks/pre-commit` 拦截 `>=20KB`/BOM/CRLF/密钥前缀） | `sidecars/panel/http_security.mjs` + `scripts/selftest_dom_and_http.mjs`（全套共 `20/20` 正反向套件） |
+| **HTTP 容错/跨站 `403` 防护、词库 `16 KB` 语法门禁与提交编码门禁**（`parseBody` 兼容非 JSON 查询串与 `128 KB` 上限、`validatePromptSyntax` 拦截超限与告警粘连符、`.git/hooks/pre-commit` 拦截 `>=20KB`/BOM/CRLF/密钥前缀） | `sidecars/panel/http_security.mjs` + `scripts/selftest_dom_and_http.mjs` |
+| **零全局规则纯净扮演主代理契约与零节点增删 CDP 卡片装饰器**（`agents/{rp-pure,rp-worldbook}.md` 必含 `excludeDefaultComponents: true` + `inheritCustomizations: false` + `inheritMcp: false`；`dom_decorator.mjs` v1 仅设 `data-rp-card` 属性且自包含闭包零外部变量引用） | `scripts/selftest.mjs` + `scripts/selftest_dom_and_http.mjs`（全套共 `22/22` 正反向套件 + `agy plugin validate --strict`） |
 
 ## 4. 一键验收与同步命令
 

@@ -3,13 +3,11 @@
 
 const PROFILE_HINTS = {
   tech: '0 注入 · 纯客观工程模式',
-  rp_lite: '核心镜头 + 护盾 (~150t)',
+  rp_lite: '核心镜头 + 护盾 (~160t)',
   rp_full: '全模拟栈 + 子模块叠加',
 };
 
 let currentSnapshot = null;
-let promptsCatalog = {};
-let promptFiles = [];
 let shortcutEnabled = false;
 let toastTimer = null;
 let mutationSeq = 0;
@@ -120,6 +118,7 @@ function renderSnapshot(snap) {
     scopeMode: 'session',
     conversationId: PANEL_CONV_ID,
     hasPendingNewConv: false,
+    detectedModel: '',
   };
 
   el('modeDot').dataset.mode = state.profile;
@@ -168,8 +167,22 @@ function renderSnapshot(snap) {
     btn.classList.toggle('active', btn.dataset.pov === state.pov);
   });
 
+  const proseVar = state.proseVariant || 'auto';
+  document.querySelectorAll('[data-prose]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.prose === proseVar);
+  });
+  const proseHintEl = el('proseDetectedHint');
+  if (proseHintEl) {
+    const eff = preview.effectiveProse || 'realism';
+    const det = scope.detectedModel ? `${scope.detectedModel} → ` : '';
+    proseHintEl.textContent = proseVar === 'auto' ? `Auto: ${det}${eff}` : `锁定: ${eff}`;
+  }
+
   el('swInlineBadge').checked = Boolean(state.showInlineBadge);
   el('swCdpCleaner').checked = Boolean(state.cdpCleanerEnabled);
+  if (el('swUiDecorator')) {
+    el('swUiDecorator').checked = Boolean(state.uiDecoratorEnabled ?? true);
+  }
   if (el('swCodeRepoGuard')) {
     el('swCodeRepoGuard').checked = Boolean(state.codeRepoGuard ?? true);
   }
@@ -241,49 +254,6 @@ async function patchState(patch, toastText = '配置已保存') {
   }
 }
 
-async function loadPromptsCatalog() {
-  try {
-    const data = await apiCall('/api/prompts', 'GET');
-    promptFiles = data.files || [];
-    promptsCatalog = data.prompts || {};
-    renderPromptSelector();
-  } catch (err) {
-    showToast(err.message, true);
-  }
-}
-
-function renderPromptSelector(keepSelection = true) {
-  const sel = el('selectPromptFile');
-  const prevVal = keepSelection ? sel.value : '';
-  sel.innerHTML = '';
-  for (const name of promptFiles) {
-    const opt = document.createElement('option');
-    opt.value = name;
-    const isCustom = promptsCatalog[name]?.customized;
-    opt.textContent = isCustom ? `* ${name} (已微调)` : name;
-    sel.appendChild(opt);
-  }
-  if (prevVal && promptFiles.includes(prevVal)) {
-    sel.value = prevVal;
-  } else if (promptFiles.length > 0) {
-    sel.value = promptFiles[0];
-  }
-  syncPromptEditor();
-}
-
-function syncPromptEditor() {
-  const name = el('selectPromptFile').value;
-  const item = promptsCatalog[name];
-  const val = item ? item.content : '';
-  el('textareaPrompt').value = val;
-  el('promptStatusHint').textContent = item?.customized
-    ? '当前使用自定义覆盖版（存于 PLUGIN_DATA）'
-    : '当前为出厂基准词库';
-  if (window.__rpStudioWorkbenchUi) {
-    window.__rpStudioWorkbenchUi.updatePromptLintUi(name, val, item?.defaultContent || '');
-  }
-}
-
 async function refreshShortcutStatus() {
   try {
     const data = await apiCall('/api/cdp-shortcut', 'POST', { mode: 'status' }, { isReadOnly: true });
@@ -352,6 +322,12 @@ function bindEvents() {
     });
   });
 
+  document.querySelectorAll('[data-prose]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      void patchState({ proseVariant: btn.dataset.prose }, `文风引擎: ${btn.dataset.prose}`);
+    });
+  });
+
   el('swInlineBadge').addEventListener('change', (ev) => {
     void patchState({ showInlineBadge: ev.target.checked });
   });
@@ -367,6 +343,13 @@ function bindEvents() {
     void patchState(
       { cdpCleanerEnabled: ev.target.checked },
       ev.target.checked ? 'CDP 隐身已启用' : 'CDP 隐身已暂停'
+    );
+  });
+
+  el('swUiDecorator')?.addEventListener('change', (ev) => {
+    void patchState(
+      { uiDecoratorEnabled: ev.target.checked },
+      ev.target.checked ? '已开启纯文本状态栏与潜台词卡片美化' : '已关闭卡片视觉装饰'
     );
   });
 
@@ -425,8 +408,8 @@ function bindEvents() {
       el('tabPanePreview').hidden = tab !== 'preview';
       el('tabPanePrompts').hidden = tab !== 'prompts';
       if (el('tabPaneLore')) el('tabPaneLore').hidden = tab !== 'lore';
-      if (tab === 'prompts' && promptFiles.length === 0) {
-        void loadPromptsCatalog();
+      if (tab === 'prompts' && window.__rpStudioWorkbenchUi) {
+        window.__rpStudioWorkbenchUi.ensurePromptsLoaded();
       }
     });
   });
@@ -445,47 +428,6 @@ function bindEvents() {
     }
   });
 
-  el('selectPromptFile').addEventListener('change', syncPromptEditor);
-
-  el('btnSavePrompt').addEventListener('click', async () => {
-    const filename = el('selectPromptFile').value;
-    const content = el('textareaPrompt').value;
-    try {
-      const res = await apiCall('/api/prompts', 'POST', { action: 'save', filename, content });
-      promptsCatalog = res.prompts || {};
-      renderPromptSelector(true);
-      if (res.snapshot) renderSnapshot(res.snapshot);
-      showToast(`已保存 ${filename}`);
-    } catch (err) {
-      showToast(err.message, true);
-    }
-  });
-
-  el('btnResetOnePrompt').addEventListener('click', async () => {
-    const filename = el('selectPromptFile').value;
-    try {
-      const res = await apiCall('/api/prompts', 'POST', { action: 'reset', filename });
-      promptsCatalog = res.prompts || {};
-      renderPromptSelector(true);
-      if (res.snapshot) renderSnapshot(res.snapshot);
-      showToast(`已恢复 ${filename} 默认内容`);
-    } catch (err) {
-      showToast(err.message, true);
-    }
-  });
-
-  el('btnResetAllPrompts').addEventListener('click', async () => {
-    try {
-      const res = await apiCall('/api/prompts', 'POST', { action: 'reset', filename: '' });
-      promptsCatalog = res.prompts || {};
-      renderPromptSelector(true);
-      if (res.snapshot) renderSnapshot(res.snapshot);
-      showToast('全部词库已恢复出厂默认');
-    } catch (err) {
-      showToast(err.message, true);
-    }
-  });
-
   if (window.__rpStudioRadarUi) {
     window.__rpStudioRadarUi.bindRadarEvents({
       apiCall,
@@ -499,7 +441,6 @@ function bindEvents() {
       apiCall,
       renderSnapshot,
       showToast,
-      getPromptDefault: (name) => promptsCatalog[name]?.defaultContent || '',
     });
   }
 }

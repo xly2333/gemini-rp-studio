@@ -10,7 +10,12 @@ import {
   updateSessionRecord,
 } from './core_state.mjs';
 import { resolveActiveLoreText } from './lore_and_presets.mjs';
-import { loadEffectiveState } from './session_scope.mjs';
+import {
+  getDetectedModel,
+  loadEffectiveState,
+  normalizeModelFamily,
+  recordDetectedModel,
+} from './session_scope.mjs';
 
 function emitEmptyAndExit() {
   process.stdout.write('{}\n');
@@ -21,7 +26,6 @@ export function evaluatePreInvocation(input, env = process.env) {
   if (!input || typeof input !== 'object') {
     return { output: {} };
   }
-  // 单轮对话内仅在用户刚发消息时 (invocationNum === 0) 执行比对与注入，工具返回后一律跳过
   if (Number(input.invocationNum || 0) !== 0) {
     return { output: {} };
   }
@@ -30,7 +34,6 @@ export function evaluatePreInvocation(input, env = process.env) {
   const sessions = loadSessions(env);
   const prev = sessions[convId] || null;
 
-  // 仅当宿主明确传入有限 initialNumSteps <= 3 时才认定为刚创建的首轮新会话，防旧会话误领空白页预置
   const stepsNum = Number(input.initialNumSteps);
   const isFreshConversation =
     !prev &&
@@ -43,12 +46,20 @@ export function evaluatePreInvocation(input, env = process.env) {
     claimPendingNewConv: isFreshConversation,
   });
 
-  // 代码仓防误触护栏：检测到 package.json / pyproject.toml 等代码工程且护栏开启时，强制保持 Tech 0 注入
   const shieldedByCodeRepo =
     Boolean(rawState.codeRepoGuard) && isCodeWorkspace(input.workspacePaths);
   const state = shieldedByCodeRepo
     ? { ...rawState, profile: 'tech', spacerMode: 0 }
     : rawState;
+
+  const stdinModel = String(input.modelName || '').trim();
+  const explicitFamily = normalizeModelFamily(stdinModel);
+  if (explicitFamily && convId !== 'default') {
+    recordDetectedModel(convId, explicitFamily, env);
+  }
+  const modelHint =
+    explicitFamily ||
+    (stdinModel && stdinModel.toLowerCase() !== 'auto' ? stdinModel : getDetectedModel(convId, env));
 
   const loreText = shieldedByCodeRepo
     ? ''
@@ -56,19 +67,21 @@ export function evaluatePreInvocation(input, env = process.env) {
         claimPendingNewConv: isFreshConversation,
       });
 
-  // 纯开发态新会话且未开插桩：零锁、零写入、零注入、零打扰
   if (!prev && state.profile === 'tech' && state.spacerMode === 0) {
     return { output: {} };
   }
 
-  const hash = computeConfigHash(state, env, { loreText });
+  const hash = computeConfigHash(state, env, { loreText, modelHint });
 
-  // 会话指纹未变化：跳过重复注入，保护上下文缓存
   if (prev && prev.hash === hash) {
     return { output: {} };
   }
 
-  const payload = assemblePromptPayload(state, { prevSession: prev, loreText }, env);
+  const payload = assemblePromptPayload(
+    state,
+    { prevSession: prev, loreText, modelHint },
+    env
+  );
   const nextRecord = {
     hash,
     profile: state.profile,
@@ -76,6 +89,7 @@ export function evaluatePreInvocation(input, env = process.env) {
     delimiter: state.delimiter,
     forceReanchorSeq: state.forceReanchorSeq,
     activeLoreText: loreText,
+    effectiveProse: payload.effectiveProse,
     updatedAt: Date.now(),
   };
 

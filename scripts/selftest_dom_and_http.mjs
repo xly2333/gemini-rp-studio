@@ -13,8 +13,11 @@ import {
 } from './core_state.mjs';
 import {
   DOM_CLEANER_VERSION,
+  DOM_DECORATOR_VERSION,
   buildClientCleanerScript,
+  buildClientDecoratorScript,
   installDomCleanerInWindow,
+  installDomDecoratorInWindow,
 } from '../sidecars/panel/cdp_cleaner.mjs';
 
 import {
@@ -66,6 +69,18 @@ function createMiniDom({ isSelfPanel = false } = {}) {
     getAttribute(k) {
       return this.attrs.has(k) ? this.attrs.get(k) : null;
     }
+    removeAttribute(k) {
+      this.attrs.delete(k);
+    }
+    removeChild(child) {
+      this.childNodes = this.childNodes.filter((c) => c !== child);
+      this.children = this.children.filter((c) => c !== child);
+      if (child) child.parentElement = null;
+      return child;
+    }
+    remove() {
+      if (this.parentElement) this.parentElement.removeChild(this);
+    }
     appendChild(child) {
       if (child.nodeType === 11) {
         for (const sub of [...child.childNodes]) {
@@ -90,6 +105,17 @@ function createMiniDom({ isSelfPanel = false } = {}) {
     get textContent() {
       if (this.nodeType === 3) return this._nodeValue || '';
       return this.childNodes.map((c) => c.textContent).join('');
+    }
+    set textContent(val) {
+      if (this.nodeType === 3) {
+        this.nodeValue = val;
+        return;
+      }
+      this.childNodes = [];
+      this.children = [];
+      if (val !== null && val !== undefined && String(val) !== '') {
+        this.appendChild(new MiniNode(3, String(val)));
+      }
     }
     get innerHTML() {
       if (this.nodeType === 3) return this._nodeValue || '';
@@ -117,6 +143,7 @@ function createMiniDom({ isSelfPanel = false } = {}) {
 
   const docEl = new MiniNode(1, 'HTML');
   if (isSelfPanel) docEl.dataset.rpStudioPanel = 'true';
+  const head = docEl.appendChild(new MiniNode(1, 'HEAD'));
   const body = docEl.appendChild(new MiniNode(1, 'BODY'));
 
   const listeners = new Map();
@@ -125,6 +152,7 @@ function createMiniDom({ isSelfPanel = false } = {}) {
   const doc = {
     title: isSelfPanel ? 'RP Studio' : 'Chat Window',
     documentElement: docEl,
+    head,
     body,
     activeElement: null,
     createElement(tag) {
@@ -344,6 +372,59 @@ function main() {
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  check('6. DOM 卡片装饰器 v1: 零节点增删打标 header/thought、代码块豁免、流式补齐、热卸载与纯净闭包序列化', () => {
+    const selfDom = createMiniDom({ isSelfPanel: true });
+    assert.equal(installDomDecoratorInWindow(selfDom.win, true).skipped, 'self_panel');
+
+    const { MiniNode, win, doc, body } = createMiniDom({ isSelfPanel: false });
+    const pHeader = body.appendChild(new MiniNode(1, 'P'));
+    pHeader.appendChild(new MiniNode(3, '[2027-01-01 | 21:30 | 顶层露台 | 小雨 8°C]'));
+
+    const pNormal = body.appendChild(new MiniNode(1, 'P'));
+    pNormal.appendChild(new MiniNode(3, '雨水顺着玻璃幕墙滑落，霓虹在积水里碎成一片。'));
+
+    const pThought = body.appendChild(new MiniNode(1, 'P'));
+    pThought.appendChild(new MiniNode(3, '[💭 林副总: 她手里那把青铜钥匙绝不该出现在这里]'));
+
+    const pre = body.appendChild(new MiniNode(1, 'PRE'));
+    const pInPre = pre.appendChild(new MiniNode(1, 'P'));
+    pInPre.appendChild(new MiniNode(3, '[2027-01-01 | 21:30 | 代码示例 | 0°C]'));
+
+    const initialBodyKids = body.children.length;
+    const res = installDomDecoratorInWindow(win, true);
+    assert.equal(res.version, DOM_DECORATOR_VERSION);
+    assert.equal(doc.head.children.length, 1);
+    assert.equal(pHeader.getAttribute('data-rp-card'), 'header');
+    assert.equal(pThought.getAttribute('data-rp-card'), 'thought');
+    assert.equal(pNormal.getAttribute('data-rp-card'), null);
+    assert.equal(pInPre.getAttribute('data-rp-card'), null);
+    assert.equal(body.children.length, initialBodyKids, 'Decorator MUST NOT insert/wrap React DOM nodes');
+
+    // 流式跨 SPAN 补齐 [💭 ...] 后自动实时打标
+    const pStream = body.appendChild(new MiniNode(1, 'P'));
+    const s1 = pStream.appendChild(new MiniNode(1, 'SPAN'));
+    s1.appendChild(new MiniNode(3, '[💭 沈默: '));
+    assert.equal(pStream.getAttribute('data-rp-card'), null);
+    const s2 = pStream.appendChild(new MiniNode(1, 'SPAN'));
+    s2.appendChild(new MiniNode(3, '先稳住她再套话]'));
+    assert.equal(pStream.getAttribute('data-rp-card'), 'thought');
+
+    // 动态关闭时彻底移除 style 与所有 data-rp-card 属性
+    win.__rpStudioDecorator.update(false);
+    assert.equal(doc.head.children.length, 0);
+    assert.equal(pHeader.getAttribute('data-rp-card'), null);
+    assert.equal(pThought.getAttribute('data-rp-card'), null);
+    assert.equal(pStream.getAttribute('data-rp-card'), null);
+
+    // 独立浏览器闭包反序列化无外部变量泄漏
+    const iso = createMiniDom({ isSelfPanel: false });
+    const pIso = iso.body.appendChild(new iso.MiniNode(1, 'P'));
+    pIso.appendChild(new iso.MiniNode(3, '[2027-01-01 | 09:00 | 旧港码头 | 海雾 12°C]'));
+    const isoRes = new Function('globalThis', `return ${buildClientDecoratorScript(true)}`)(iso.win);
+    assert.equal(isoRes.version, DOM_DECORATOR_VERSION);
+    assert.equal(pIso.getAttribute('data-rp-card'), 'header');
   });
 
   console.log(`\nDOM & HTTP SELFTEST PASSED: ${passed}/${passed} suites green.`);

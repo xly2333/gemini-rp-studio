@@ -59,7 +59,11 @@ const cdpDaemon = new CdpCleanerDaemon({
 });
 const radarEngine = new RadarEngine({
   onMitigated: async (nextState) => {
-    await cdpDaemon.syncNow(nextState.delimiter, nextState.cdpCleanerEnabled);
+    await cdpDaemon.syncNow(
+      nextState.delimiter,
+      nextState.cdpCleanerEnabled,
+      nextState.uiDecoratorEnabled
+    );
   },
 });
 
@@ -86,13 +90,16 @@ function resolveRequestConvId(req, bodyObj = null) {
 function buildStateSnapshot(convId = '', stateOverride = null) {
   const cleanConv = sanitizeConvId(convId, '');
   const state = stateOverride || loadEffectiveState(cleanConv);
+  const scope = getScopeInfo(cleanConv);
   const lore = getLoreEntry(cleanConv);
   const loreText = resolveActiveLoreText(cleanConv, state, null, process.env, {
     forPreview: true,
   });
-  const preview = assemblePromptPayload(state, { loreText });
+  const preview = assemblePromptPayload(state, {
+    loreText,
+    modelHint: scope.detectedModel || '',
+  });
   const paths = getStatePaths();
-  const scope = getScopeInfo(cleanConv);
   return {
     ok: true,
     scope,
@@ -104,6 +111,7 @@ function buildStateSnapshot(convId = '', stateOverride = null) {
       fullPreviewText: preview.fullPreviewText,
       badgeText: preview.badgeText,
       activeModules: preview.activeModules,
+      effectiveProse: preview.effectiveProse,
     },
     estimatedTokens: preview.estimatedTokens,
     cdp: cdpDaemon.getStatus(),
@@ -166,7 +174,11 @@ app.api(
     const convId = resolveRequestConvId(req, parseBody(data));
     const state = loadEffectiveState(convId);
     if (cdpDaemon.getStatus().portStatus === 'idle') {
-      void cdpDaemon.syncNow(state.delimiter, state.cdpCleanerEnabled);
+      void cdpDaemon.syncNow(
+        state.delimiter,
+        state.cdpCleanerEnabled,
+        state.uiDecoratorEnabled
+      );
     }
     if (radarEngine.getSnapshot(convId).updatedAt === 0) {
       void radarEngine.refreshLive(convId);
@@ -197,8 +209,16 @@ app.api(
       }
       const prev = loadEffectiveState(convId);
       const next = saveEffectiveState(convId, patch);
-      if (prev.delimiter !== next.delimiter || prev.cdpCleanerEnabled !== next.cdpCleanerEnabled) {
-        await cdpDaemon.syncNow(next.delimiter, next.cdpCleanerEnabled);
+      if (
+        prev.delimiter !== next.delimiter ||
+        prev.cdpCleanerEnabled !== next.cdpCleanerEnabled ||
+        prev.uiDecoratorEnabled !== next.uiDecoratorEnabled
+      ) {
+        await cdpDaemon.syncNow(
+          next.delimiter,
+          next.cdpCleanerEnabled,
+          next.uiDecoratorEnabled
+        );
       }
       return jsonResponse(buildStateSnapshot(convId, next));
     } catch (err) {
@@ -222,7 +242,7 @@ app.api(
         return jsonResponse({ ok: false, error: '无效的作用域模式 (session|global)' }, 400);
       }
       const next = setScopeMode(nextMode, convId);
-      await cdpDaemon.syncNow(next.delimiter, next.cdpCleanerEnabled);
+      await cdpDaemon.syncNow(next.delimiter, next.cdpCleanerEnabled, next.uiDecoratorEnabled);
       return jsonResponse(buildStateSnapshot(convId, next));
     } catch (err) {
       return jsonResponse({ ok: false, error: err?.message || '作用域切换失败' }, 400);
@@ -345,7 +365,11 @@ app.api(
       }
       if (action === 'import') {
         const { state } = importSessionPreset(convId, payload.preset);
-        await cdpDaemon.syncNow(state.delimiter, state.cdpCleanerEnabled);
+        await cdpDaemon.syncNow(
+          state.delimiter,
+          state.cdpCleanerEnabled,
+          state.uiDecoratorEnabled
+        );
         return jsonResponse(buildStateSnapshot(convId, state));
       }
       return jsonResponse({ ok: false, error: `未知的预设操作: ${action}` }, 400);
@@ -364,7 +388,11 @@ app.api(
     }
     const convId = resolveRequestConvId(req, parseBody(body));
     const state = loadEffectiveState(convId);
-    await cdpDaemon.syncNow(state.delimiter, state.cdpCleanerEnabled);
+    await cdpDaemon.syncNow(
+      state.delimiter,
+      state.cdpCleanerEnabled,
+      state.uiDecoratorEnabled
+    );
     return jsonResponse(buildStateSnapshot(convId, state));
   },
   'POST'
@@ -445,7 +473,7 @@ app.api(
         return jsonResponse({ ok: false, error: '当前雷达状态无需执行对冲动作' }, 400);
       }
       const next = saveEffectiveState(targetConv, (s) => plan.applyPatch(s));
-      await cdpDaemon.syncNow(next.delimiter, next.cdpCleanerEnabled);
+      await cdpDaemon.syncNow(next.delimiter, next.cdpCleanerEnabled, next.uiDecoratorEnabled);
       return jsonResponse(buildStateSnapshot(targetConv, next));
     } catch (err) {
       return jsonResponse({ ok: false, error: err?.message || '对冲执行失败' }, 500);
@@ -455,9 +483,11 @@ app.api(
 );
 
 cdpDaemon.start();
-void radarEngine.refreshLive('');
 const radarTimer = setInterval(() => {
-  void radarEngine.refreshLive('');
+  const ps = cdpDaemon.getStatus().portStatus;
+  if (ps === 'active' || ps === 'paused') {
+    void radarEngine.refreshLive('');
+  }
 }, 4000);
 radarTimer.unref?.();
 app.run();

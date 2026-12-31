@@ -1,11 +1,5 @@
 /**
- * 会话级独立状态隔离与新对话单次领用引擎 (Session Scope Engine)。
- *
- * 安全保证：
- * 1. 默认 `scopeMode: "session"`：在某对话开启 RP 或自定义分隔符仅存入 `conv_states.json`，
- *    绝不反向污染全局 `state.json` 的 profile 或 delimiter；
- * 2. 严格避免双文件嵌套加锁：所有对 `state.json` 的同步均在释放 `conv_states.json.lock` 后执行；
- * 3. 空白页预置 (`pendingNewConv`) 仅允许 `initialNumSteps <= 3` 的真实新建对话单次领用。
+ * 会话级独立状态隔离、新对话单次领用与真实模型家族缓存引擎 (Session Scope Engine)。
  */
 
 import { existsSync, readFileSync } from 'node:fs';
@@ -27,6 +21,17 @@ const PENDING_NEW_CONV_TTL_MS = 30 * 60 * 1000;
 
 export function getConvStatesFilePath(env = process.env) {
   return getStatePaths(env).convStatesFile;
+}
+
+export function normalizeModelFamily(rawModel = '') {
+  const s = String(rawModel || '').trim().toLowerCase();
+  if (!s || s === 'auto') return '';
+  if (s.includes('neon')) return 'neon';
+  if (s.includes('carbon')) return 'carbon';
+  if (s.includes('argon')) return 'argon';
+  if (s.includes('hydrogen')) return 'hydrogen';
+  if (s.includes('helium') || s.includes('flash')) return 'helium';
+  return '';
 }
 
 function normalizeConvStore(raw = {}) {
@@ -61,11 +66,23 @@ function normalizeConvStore(raw = {}) {
     };
   }
 
+  const detectedModels = {};
+  const rawModels =
+    src.detectedModels && typeof src.detectedModels === 'object' ? src.detectedModels : {};
+  for (const [cid, fam] of Object.entries(rawModels)) {
+    const key = sanitizeConvId(cid, '');
+    const normFam = normalizeModelFamily(fam);
+    if (key && key !== 'default' && normFam) {
+      detectedModels[key] = normFam;
+    }
+  }
+
   return {
     version: 1,
     scopeMode,
     pendingNewConv,
     conversations,
+    detectedModels,
   };
 }
 
@@ -74,6 +91,12 @@ function trimConversationsLru(conversations, maxEntries = MAX_CONV_STATES) {
   if (entries.length <= maxEntries) return conversations;
   entries.sort((a, b) => (b[1]?.updatedAt || 0) - (a[1]?.updatedAt || 0));
   return Object.fromEntries(entries.slice(0, maxEntries));
+}
+
+function trimDetectedModels(detectedModels, maxEntries = MAX_CONV_STATES) {
+  const entries = Object.entries(detectedModels || {});
+  if (entries.length <= maxEntries) return detectedModels || {};
+  return Object.fromEntries(entries.slice(entries.length - maxEntries));
 }
 
 export function loadConvStore(env = process.env) {
@@ -86,13 +109,48 @@ export function loadConvStore(env = process.env) {
   }
 }
 
+export function getDetectedModel(convId = '', env = process.env) {
+  const cleanId = sanitizeConvId(convId, '');
+  if (!cleanId || cleanId === 'default') return '';
+  return loadConvStore(env).detectedModels[cleanId] || '';
+}
+
+export function recordDetectedModel(convId = '', rawModel = '', env = process.env) {
+  const cleanId = sanitizeConvId(convId, '');
+  const family = normalizeModelFamily(rawModel);
+  if (!cleanId || cleanId === 'default' || !family) return '';
+  const snap = loadConvStore(env);
+  if (snap.detectedModels[cleanId] === family) {
+    return family;
+  }
+  const filePath = getConvStatesFilePath(env);
+  withFileLock(filePath, () => {
+    const store = loadConvStore(env);
+    if (store.detectedModels[cleanId] === family) return;
+    delete store.detectedModels[cleanId];
+    store.detectedModels[cleanId] = family;
+    store.detectedModels = trimDetectedModels(store.detectedModels);
+    writeJsonAtomic(filePath, store);
+  });
+  return family;
+}
+
 function buildCleanSessionDefault(globalState) {
   return normalizeState({
     ...DEFAULT_STATE,
     delimiter: globalState.delimiter,
     cdpCleanerEnabled: globalState.cdpCleanerEnabled,
+    uiDecoratorEnabled: globalState.uiDecoratorEnabled,
     showInlineBadge: globalState.showInlineBadge,
     codeRepoGuard: globalState.codeRepoGuard,
+  });
+}
+
+function mergeHostFlags(sessionState, globalState) {
+  return normalizeState({
+    ...sessionState,
+    cdpCleanerEnabled: globalState.cdpCleanerEnabled,
+    uiDecoratorEnabled: globalState.uiDecoratorEnabled,
   });
 }
 
@@ -103,6 +161,7 @@ export function getScopeInfo(convId = '', env = process.env) {
   return {
     scopeMode: store.scopeMode,
     conversationId: concrete ? cleanId : '',
+    detectedModel: concrete ? store.detectedModels[cleanId] || '' : '',
     hasSessionOverride: concrete ? Boolean(store.conversations[cleanId]) : false,
     hasPendingNewConv: Boolean(store.pendingNewConv),
     activeSessionCount: Object.values(store.conversations).filter(
@@ -123,10 +182,7 @@ export function loadEffectiveState(convId = '', env = process.env, options = {})
       if (store.scopeMode !== 'session') return null;
       if (store.conversations[cleanId]) return store.conversations[cleanId].state;
       if (!store.pendingNewConv) return null;
-      const inherited = normalizeState({
-        ...store.pendingNewConv.state,
-        cdpCleanerEnabled: globalState.cdpCleanerEnabled,
-      });
+      const inherited = mergeHostFlags(store.pendingNewConv.state, globalState);
       store.conversations[cleanId] = {
         state: inherited,
         updatedAt: Date.now(),
@@ -137,10 +193,7 @@ export function loadEffectiveState(convId = '', env = process.env, options = {})
       return inherited;
     });
     if (claimed) {
-      return normalizeState({
-        ...claimed,
-        cdpCleanerEnabled: globalState.cdpCleanerEnabled,
-      });
+      return mergeHostFlags(claimed, globalState);
     }
   }
 
@@ -152,19 +205,13 @@ export function loadEffectiveState(convId = '', env = process.env, options = {})
   if (concrete) {
     const hit = store.conversations[cleanId];
     if (hit && hit.state) {
-      return normalizeState({
-        ...hit.state,
-        cdpCleanerEnabled: globalState.cdpCleanerEnabled,
-      });
+      return mergeHostFlags(hit.state, globalState);
     }
     return buildCleanSessionDefault(globalState);
   }
 
   if (store.pendingNewConv && store.pendingNewConv.state) {
-    return normalizeState({
-      ...store.pendingNewConv.state,
-      cdpCleanerEnabled: globalState.cdpCleanerEnabled,
-    });
+    return mergeHostFlags(store.pendingNewConv.state, globalState);
   }
   return buildCleanSessionDefault(globalState);
 }
@@ -186,22 +233,16 @@ export function saveEffectiveState(
   }
 
   const globalBefore = loadState(env);
-  let nextGlobalCdp = null;
+  let hostPatch = null;
 
   const resultState = withFileLock(filePath, () => {
     const store = loadConvStore(env);
     const current = concrete
       ? store.conversations[cleanId]?.state
-        ? normalizeState({
-            ...store.conversations[cleanId].state,
-            cdpCleanerEnabled: globalBefore.cdpCleanerEnabled,
-          })
+        ? mergeHostFlags(store.conversations[cleanId].state, globalBefore)
         : buildCleanSessionDefault(globalBefore)
       : store.pendingNewConv?.state
-        ? normalizeState({
-            ...store.pendingNewConv.state,
-            cdpCleanerEnabled: globalBefore.cdpCleanerEnabled,
-          })
+        ? mergeHostFlags(store.pendingNewConv.state, globalBefore)
         : buildCleanSessionDefault(globalBefore);
 
     const rawNext =
@@ -217,9 +258,14 @@ export function saveEffectiveState(
           };
 
     const next = normalizeState(rawNext);
-    // 仅宿主级 CDP 开关同步到全局 state.json，会话自定义 delimiter 严格留在会话内防串台
-    if (next.cdpCleanerEnabled !== globalBefore.cdpCleanerEnabled) {
-      nextGlobalCdp = next.cdpCleanerEnabled;
+    if (
+      next.cdpCleanerEnabled !== globalBefore.cdpCleanerEnabled ||
+      next.uiDecoratorEnabled !== globalBefore.uiDecoratorEnabled
+    ) {
+      hostPatch = {
+        cdpCleanerEnabled: next.cdpCleanerEnabled,
+        uiDecoratorEnabled: next.uiDecoratorEnabled,
+      };
     }
 
     if (concrete) {
@@ -241,8 +287,8 @@ export function saveEffectiveState(
     return next;
   });
 
-  if (nextGlobalCdp !== null) {
-    saveState({ cdpCleanerEnabled: nextGlobalCdp }, env);
+  if (hostPatch) {
+    saveState(hostPatch, env);
   }
 
   return resultState;
@@ -276,9 +322,7 @@ export function clearConversationOverride(convId = '', env = process.env) {
       store.pendingNewConv = null;
       changed = true;
     }
-    if (changed) {
-      writeJsonAtomic(filePath, store);
-    }
+    if (changed) writeJsonAtomic(filePath, store);
     return changed;
   });
 }
@@ -319,10 +363,12 @@ export function setScopeMode(nextMode, activeConvId = '', env = process.env) {
     writeJsonAtomic(filePath, store);
   });
 
-  // 锁外执行全局 state.json 更新，彻底消除双文件嵌套加锁风险
   if (deferredGlobalPatch) {
     saveState(deferredGlobalPatch, env);
-  } else if (nextMode === 'session' && (globalBefore.profile !== 'tech' || globalBefore.spacerMode !== 0)) {
+  } else if (
+    nextMode === 'session' &&
+    (globalBefore.profile !== 'tech' || globalBefore.spacerMode !== 0)
+  ) {
     saveState({ profile: 'tech', spacerMode: 0 }, env);
   }
 

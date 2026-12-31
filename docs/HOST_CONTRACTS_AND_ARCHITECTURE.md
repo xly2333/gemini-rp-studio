@@ -135,3 +135,20 @@
    - `mod_preflight_cot.txt` 将思考预算压在 `< 50 tokens` 电报要点内，防止高思考模型在超长 CoT 中反复自我审查导致“自我惊醒”。
 2. **报错回滚铁律**：
    - 一旦对话中途某轮触发外审截断或报错，**必须先在聊天窗口删除或回滚报错那一轮消息**，再开启 `Spacer 2/1` 或 `softMetaphor` 重发；若带着上一轮的拒答记录继续发消息，上下文拒答惯性会大幅拉高连续拒答率。
+
+---
+
+## 六、零全局规则纯净扮演主代理 (`agents/*.md`) 与零冲突卡片装饰 (`dom_decorator.mjs`)
+
+1. **官方受支持方式卸载全局 `AGENTS.md`、MCP 与默认编码提示词（严禁抢占 `SetCloudCodeURL` 或改宿主文件）**：
+   - Antigravity `2.43.1` 原生支持在插件 `agents/` 目录打包 `mainAgent: true`、`subagent: false` 的主对话代理（安装后自动激活聊天输入框 `+` → `🤖 Agent` 选择菜单）：
+     - `excludeDefaultComponents: true`：剔除宿主默认编程系统提示词章节（Artifacts / Workflows / Coding Guidelines 等）与默认编码工具；
+     - `inheritCustomizations: false`：**物理跳过读取**全局 `C:\Users\Administrator\.gemini\config\AGENTS.md`（彻底消除“先给结论、越短越好”全局规则对文学描写的压制）与外部 25+ 编程 Skills；
+     - `inheritMcp: false`：不挂载任何 MCP 服务器 Schema；
+     - `hooks: ["../hooks.json"]`：显式保留 RP Studio 自身的 `PreInvocation` 差量注入钩子。
+   - 随包提供两档：`rp-pure`（`tools: []`，单轮净省 `~14,500 Tokens`）与 `rp-worldbook`（仅声明 `read_file`、`write_file`、`edit_file` 及 `../skills/rp`、`../skills/spacer`）。
+2. **`Carbon/Argon` vs `Neon` 真实底层模型识别（解决 `stdin.modelName === "auto"` 盲区）**：
+   - 用户在 UI 选自动模型路由时，`PreInvocation` 收到的 `input.modelName` 常为 `"auto"`；`RadarEngine` 从 `GetCascadeTrajectoryGeneratorMetadata` 提取真实底层模型 ID（如 `gemini-4-neon-high`）并持久化至 `conv_states.json` 的 `detectedModels[convId]`，使 `pre_invoke.mjs` 在 `proseVariant: "auto"` 下精准为 `Neon` 装配 `<prose_novel>`、为 `Carbon/Argon` 装配 `<prose>`。
+3. **零 React 冲突的纯文本卡片装饰铁律（`sidecars/panel/dom_decorator.mjs` v1）**：
+   - 严禁让模型直接输出内联 HTML/CSS（无酒馆 `promptOnly` 剥离机制会永久撑爆轨迹上下文），也严禁在前端用 `insertBefore` / `appendChild` 包裹聊天气泡内的 `<p>` 节点（会导致 React 流式切换阶段报 `NotFoundError: Failed to execute 'removeChild'`）；
+   - `dom_decorator.mjs` 仅在 `<head>` 挂载单条 `<style data-rp-decorator-style="true">`，并对非代码块内匹配 `[日期 | 时间 | 地点 | 天气 °C]` 或 `[💭 角色: 潜台词]` 的独立 `<p>` 设置 `data-rp-card="header|thought"` 属性，关闭开关时一键清除样式与属性。

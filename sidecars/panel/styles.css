@@ -268,6 +268,29 @@ body {
   flex-shrink: 0;
 }
 
+.pure-agent-tip {
+  margin-top: 2px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  border: 1px dashed var(--border-color);
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.pure-agent-tip code {
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  color: var(--text-main);
+}
+
+.pure-agent-tip strong {
+  color: var(--accent-color);
+}
+
 .seg-4 {
   grid-template-columns: repeat(4, minmax(0, 1fr));
 }

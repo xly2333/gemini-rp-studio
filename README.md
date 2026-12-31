@@ -3,18 +3,21 @@
 [![Antigravity Plugin](https://img.shields.io/badge/Antigravity-Native%20Plugin-4f46e5.svg)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-> **中文** · Antigravity 原生创作与工程隔离套件：提供三态工作流切换（`tech` / `rp_lite` / `rp_full`）、0–3 档中文防断尾插桩（CJK Spacer）、`softMetaphor` 成年锚定与文学隐喻开关、16 位 SHA-256 会话差量 `PreInvocation` 钩子、基于 CSS `@container` 的四档全宽自适应右侧控制面板、免改 `app.asar` 的本地 CDP 实时 `@@` 隐身与干净复制守护，以及 `/rp`、`/spacer` 斜杠技能。
+> **中文** · Antigravity 原生创作与工程隔离套件（`v1.4.0`）：提供**零全局规则纯净扮演主代理**（`rp-pure` / `rp-worldbook`，物理卸载全局 `AGENTS.md`、MCP 与默认编程系统提示词，单轮立省 ~14,500 Tokens）、三态工作流切换（`tech` / `rp_lite` / `rp_full`）、`Carbon/Neon` 模型自适应双文风、0–3 档中文防断尾插桩（CJK Spacer）、`softMetaphor` 成年锚定开关、16 位 SHA-256 会话差量 `PreInvocation` 钩子、四档 `@container` 自适应三标签工作台、免改 `app.asar` 的本地 CDP 实时 `@@` 隐身 v3 + 纯文本状态栏/潜台词卡片装饰器 v1，以及双层 `Injection Radar` 风控雷达。
 >
-> **English** · A native Antigravity workflow isolation & creative simulation plugin featuring tri-state profiles (`tech` / `rp_lite` / `rp_full`), a 4-level CJK token-boundary spacer (`0..3`), `softMetaphor` literary tone guard, a 16-char SHA-256 session-delta `PreInvocation` hook state machine, a 4-breakpoint `@container` responsive Sidecar panel on `sidecar_sdk`, a zero-binary-patch local CDP DOM delimiter cleaner & clean-copy engine, and `/rp` + `/spacer` slash skills.
+> **English** · A native Antigravity workflow isolation & creative simulation suite (`v1.4.0`) featuring **zero-global-rule custom primary agents** (`rp-pure` & `rp-worldbook` stripping global `AGENTS.md`, MCPs, and ~14.5k tokens of coding harness bloat), tri-state profiles (`tech` / `rp_lite` / `rp_full`), `Carbon/Neon` model-aware dual prose, 4-level CJK spacer (`0..3`), `softMetaphor` tone guard, 16-char SHA-256 delta `PreInvocation` hook, `@container` 3-tab workbench, zero-React-conflict CDP delimiter cleaner v3 + plaintext card decorator v1, and Dual-Layer `Injection Radar`.
 
 ---
 
 ## 核心特性 / Key Features
 
-1. **三态工作流隔离 + 默认单会话独立作用域 + 代码仓防误触护栏 (`tech` / `rp_lite` / `rp_full`)**
+0. **零全局规则纯净扮演主代理 / Zero-Global-Rule Pure Primary Agents (`agents/rp-pure.md` & `agents/rp-worldbook.md`)**
+   - 在聊天输入框左下角点击 **`+` → `🤖 (Agent)`** 即可选择 **`rp-pure`**（零工具、零全局 `AGENTS.md`、零 MCP、剔除默认编程提示词，单轮减少约 `14,500 Tokens` 无关上下文与“极简短句”干扰）或 **`rp-worldbook`**（同样隔离全局规则与 MCP，仅保留 `read_file` / `write_file` / `edit_file` 与 `/rp`、`/spacer` 供读写本地世界书和存档）。
+
+1. **三态工作流隔离 + `Carbon/Neon` 模型自适应双文风 + 代码仓护栏 (`tech` / `rp_lite` / `rp_full`)**
    - 默认开启 **`仅本对话`（`scopeMode: "session"`）**：在某个跑团/小说窗口开启 RP 或自定义分隔符仅对该会话生效，其它写代码窗口与新开对话恒为 `Tech` **0 注入**；内置 **`codeRepoGuard`** 在检测到 `package.json`、`pyproject.toml` 等软件工程目录时自动保护为 `Tech` 0 注入（放行纯小说 `.md` 目录）。
-   - `rp_lite`：注入第三人称外部叙事镜头（避开第一人称直接扮演误拦）+ 代码/工具产物纯净护盾（`artifact shield`）+ 正向虚构声明（约 150–220 Tokens）。
-   - `rp_full`：在 `rp_lite` 基础上按需叠加 `pacingAutonomy`（单节拍防抢戏）、`omniPhysics`（反全知与 120° 视野/隔墙消音）、`proseDedup`（五感写实与 3 轮去重）、`headerBar`（日期/24h 时间/地点/°C 状态栏）、`preflightCot`（`<50 Tokens` 极简回溯防高思考自我惊醒）及 4 种叙事视角（`hybrid` / `3rd` / `2nd` / `1st`）。
+   - `rp_lite`：注入第三人称外部叙事镜头 + 代码/工具产物纯净护盾（`artifact shield`）+ 正向虚构声明（约 160–220 Tokens）。
+   - `rp_full`：支持 **`proseVariant`（`Auto` / `Realism` / `Novel`）**——`Auto` 模式下结合 `RadarEngine` 捕获的真实底层模型 ID，遇到 `Neon` 自动挂载宽松大气的 `mod_prose_novel.txt`，遇到 `Carbon/Argon` 自动挂载冷峻紧凑的 `mod_prose_dedup.txt`；内置 `dialogueAgency`（30%–50% 对白交织动作节拍与方法派性格摩擦）、`Hybrid POV` 纯被动体感边界、可选 `cjkAntiCliche`（中文高频网文套话正向替换）与 `innerThought`（末尾单行 `[💭 角色: 潜台词]`）。
 
 2. **软过审「文学隐喻 / 成年锚定」 / Soft Literary Metaphor Guard (`softMetaphor`)**
    - 独立开关（`rp_lite` 与 `rp_full` 均生效）：将全体角色锚定为 20+ 成年人，引导高敏描写转向体感、呼吸、重量与文学意象，不开插桩即可低成本降低外审误触发。
@@ -32,8 +35,9 @@
    - 基于宿主内置 `sidecar_sdk`（零第三方 npm 依赖），原生适配 `plugin://` 自定义协议与 `light-dark()` 明暗主题，随侧边栏宽度展开为 1 / 2 / 3 栏全景工作台。
    - **三标签工作台**：① 实时组装预览；② 在线词库微调（实时检测 `/`、`+` 粘连符、越狱敏感词与 Token 增减差值）；③ 会话 `<lore_state>` 设定/伏笔便签（支持省流“仅重锚时刷入”）及一键「克隆到下一条新对话」、预设 JSON 导入导出与会话记忆重置。
 
-6. **免改 `app.asar` 的本地 CDP 流式跨 `SPAN` 实时隐身 v3 + 混排富文本干净复制**
+6. **免改 `app.asar` 的本地 CDP 流式跨 `SPAN` 实时隐身 v3 + 混排富文本干净复制 + 零冲突纯文本卡片美化 v1**
    - 适配 Antigravity `Intl.Segmenter` 流式逐字 `<span>` 分片动画，跨行内节点流零延迟剥离 `@@` 且不破坏 React 虚拟 DOM 卸载；拦截 `copy` 事件同步保留 `text/html` 富文本样式与行内 `<code>a@@b</code>`。
+   - `dom_decorator.mjs` v1 无需模型输出任何污染历史轨迹的 HTML/CSS，直接在前端将 `[日期 | 时间 | 地点 | 天气 °C]` 状态栏与 `[💭 角色: 潜台词]` 渲染为胶囊顶栏与斜体潜台词卡片（仅设置 `data-rp-card` 属性，零节点增删）。
 
 7. **双层隐式注入与宿主风控雷达（含近 10 轮残差历史条） / Dual-Layer `Injection Radar`**
    - **第一层（本地静默风控捕获）**：`StringDecoder` 多字节安全尾扫宿主 `language_server.log`，实时捕获 `sir_flash_lite`、`severe_internal_risks_agy`（Sonar）与 `agy_tool_safety` 事件，严格按当前步骤时间窗门控防止多窗口串台。
@@ -54,22 +58,30 @@ gemini-rp-studio/
 │   ├── RADAR_AND_HOOKS_REFERENCE.md         # 6 大钩子全表与双层风控雷达数学模型
 │   ├── RESEARCH_GEMINI4_AND_COMMUNITY.md    # Gemini 4 三道防线、628 条社区情报与旧预设审计
 │   └── decisions-injection-radar.md         # /grill 深挖架构决策记录
+├── agents/                                  # 零全局规则纯净扮演主代理 (excludeDefaultComponents + inheritCustomizations:false)
+│   ├── rp-pure.md                           # 0 工具 / 0 全局规则 / 0 MCP 纯净叙事代理
+│   └── rp-worldbook.md                      # 仅带本地文件读写与 /rp /spacer 技能的世界书扮演代理
 ├── assets/
 │   └── logo.svg
-├── prompts/                                 # 纯英文正向电报流词库（禁 / 与 + 单词粘连）
+├── prompts/                                 # 14 个纯英文正向电报流词库（禁 / 与 + 单词粘连）
 │   ├── sys_protocol.txt
 │   ├── dm_core.txt
 │   ├── mod_pacing_autonomy.txt
 │   ├── mod_omni_physics.txt
+│   ├── mod_dialogue_agency.txt
 │   ├── mod_prose_dedup.txt
+│   ├── mod_prose_novel.txt
+│   ├── mod_cjk_anti_cliche.txt
 │   ├── mod_soft_metaphor.txt
 │   ├── mod_pov.json
 │   ├── mod_header.txt
+│   ├── mod_inner_thought.txt
 │   ├── mod_preflight_cot.txt
 │   └── policy_anchor.txt
 ├── scripts/
 │   ├── state_io.mjs                         # 持久化路径对齐、带 PID 检测的排他锁与原子 JSON 读写
-│   ├── core_state.mjs                       # 默认状态归一化、词库拼装、实时语法校验与指纹核心
+│   ├── prompt_lint.mjs                      # 14 词库清单、实时电报流语法校验与 Token 估算
+│   ├── core_state.mjs                       # 状态归一化、Carbon/Neon 模型感知拼装与指纹核心
 │   ├── session_scope.mjs                    # 单会话独立隔离（默认 session）与空白页单次领用引擎
 │   ├── lore_and_presets.mjs                 # 会话 <lore_state> 设定便签、预设克隆/导入导出与记忆重置
 │   ├── pre_invoke.mjs                       # PreInvocation 差量状态机与代码仓自动护栏
@@ -86,7 +98,8 @@ gemini-rp-studio/
 │       ├── http_security.mjs                # 跨站 403 防护、载荷容错解析与会话 ID 提取纯函数
 │       ├── main.mjs                         # SidecarApp 服务 + 后台 CDP 守护 + 雷达/便签/预设路由
 │       ├── dom_cleaner.mjs                  # 浏览器端跨 SPAN 流式实时隐身与富文本干净复制引擎 v3
-│       ├── cdp_cleaner.mjs                  # CDP 端口探测与多分隔符同步守护进程
+│       ├── dom_decorator.mjs                # 浏览器端零节点冲突纯文本状态栏/潜台词卡片装饰器 v1
+│       ├── cdp_cleaner.mjs                  # CDP 端口探测与多分隔符/装饰器单趟同步守护进程
 │       ├── radar_log_scanner.mjs            # language_server.log StringDecoder 流式增量尾扫器
 │       ├── radar_secret.mjs                 # 可选校准 Key 0600 原子隔离存储与单步缓存 :countTokens
 │       ├── radar_classifier.mjs             # 五重干扰剔除步进差分纯函数分类与对冲规划器
@@ -124,10 +137,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemin
 ```
 
 ### 2. 推荐互动叙事 / 类酒馆 (SillyTavern-like) 工作流
-1. **切档**：在右侧 **RP Studio** 面板点选 `RP Full`（或发送 `/rp full`），按需开启 `文学隐喻 / 成年锚定` 与 `Spacer 2 档`。
-2. **加载本地世界书与存档**：创建一个本地小说/跑团文件夹作为当前工作区（放入 `world.md`、`characters.md`、`save.md`），新建对话（`Ctrl+N`）让模型读取设定开局，并可在剧情推进后让模型直接更新 `save.md`。
+1. **选择纯净主代理（彻底屏蔽全局编码规则与无关工具）**：新建对话（`Ctrl+N`），点击输入框左下角 **`+` → `🤖 (Agent)`** 选择 **`rp-pure`**（纯聊天叙事，省 ~14,500 Tokens）或 **`rp-worldbook`**（需要读写本地 `world.md` / `save.md` 时使用）。
+2. **切档**：在右侧 **RP Studio** 面板点选 `RP Full`（或发送 `/rp full`），文风保持 `Auto 自适应`（`Neon` 自动走宽松小说文风、`Carbon` 自动走紧凑写实），按需开启 `文学隐喻 / 成年锚定` 与 `Spacer 2 档`。
 3. **皮下导演沟通 (OOC) 与报错回滚**：对话中发送 `(OOC: ...)` 可随时暂停扮演与导演讨论走向；若某轮触发外审截断，**请先删除/回滚报错那一轮消息**再调高 `Spacer` 重试。
-4. **零干扰切回写代码**：面板点回 `Tech` + `Spacer 0`（或发送 `/rp tech`），新对话即恢复 0 额外 Token 的纯粹开发模式。
+4. **零干扰切回写代码**：日常默认主代理的新对话自动处于 `Tech` + `Spacer 0` 态，完全保留你的全局 `AGENTS.md` 与全部开发工具（0 额外 Token）。
 
 ---
 
@@ -139,7 +152,8 @@ node ./scripts/ctl.mjs status
 node ./scripts/ctl.mjs scope <session|global>
 node ./scripts/ctl.mjs profile <tech|rp_lite|rp_full>
 node ./scripts/ctl.mjs spacer <0|1|2|3> [delimiter]
-node ./scripts/ctl.mjs toggle <pacingAutonomy|omniPhysics|proseDedup|softMetaphor|headerBar|preflightCot|badge|cdp|autoMitigate|repoguard> [on|off]
+node ./scripts/ctl.mjs toggle <pacingAutonomy|omniPhysics|dialogueAgency|proseDedup|cjkAntiCliche|softMetaphor|headerBar|innerThought|preflightCot|badge|cdp|decorator|autoMitigate|repoguard> [on|off]
+node ./scripts/ctl.mjs prose <auto|realism|novel>
 node ./scripts/ctl.mjs pov <hybrid|3rd|2nd|1st>
 node ./scripts/ctl.mjs anchor <system|user|off>
 node ./scripts/ctl.mjs reanchor

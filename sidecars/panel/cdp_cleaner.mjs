@@ -3,8 +3,19 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import { sanitizeDelimiter } from '../../scripts/core_state.mjs';
 import { DOM_CLEANER_VERSION, installDomCleanerInWindow } from './dom_cleaner.mjs';
+import {
+  DOM_DECORATOR_VERSION,
+  buildClientDecoratorScript,
+  installDomDecoratorInWindow,
+} from './dom_decorator.mjs';
 
-export { DOM_CLEANER_VERSION, installDomCleanerInWindow };
+export {
+  DOM_CLEANER_VERSION,
+  DOM_DECORATOR_VERSION,
+  buildClientDecoratorScript,
+  installDomCleanerInWindow,
+  installDomDecoratorInWindow,
+};
 
 export function buildClientCleanerScript(
   delimiter = '@@',
@@ -227,17 +238,21 @@ export class CdpCleanerDaemon {
     return { ...this.status };
   }
 
-  async syncNow(overrideDelimiter, overrideEnabled) {
+  async syncNow(overrideDelimiter, overrideEnabled, overrideDecoratorEnabled) {
     if (this.syncInFlight) {
       return this.syncInFlight;
     }
-    this.syncInFlight = this._runSync(overrideDelimiter, overrideEnabled).finally(() => {
+    this.syncInFlight = this._runSync(
+      overrideDelimiter,
+      overrideEnabled,
+      overrideDecoratorEnabled
+    ).finally(() => {
       this.syncInFlight = null;
     });
     return this.syncInFlight;
   }
 
-  async _runSync(overrideDelimiter, overrideEnabled) {
+  async _runSync(overrideDelimiter, overrideEnabled, overrideDecoratorEnabled) {
     const currentState = typeof this.getState === 'function' ? this.getState() : {};
     const delimiter = sanitizeDelimiter(
       overrideDelimiter !== undefined ? overrideDelimiter : currentState.delimiter,
@@ -247,6 +262,10 @@ export class CdpCleanerDaemon {
       overrideEnabled !== undefined
         ? Boolean(overrideEnabled)
         : Boolean(currentState.cdpCleanerEnabled ?? true);
+    const decoratorEnabled =
+      overrideDecoratorEnabled !== undefined
+        ? Boolean(overrideDecoratorEnabled)
+        : Boolean(currentState.uiDecoratorEnabled ?? true);
     const extraDelims =
       typeof this.getExtraDelimiters === 'function' ? this.getExtraDelimiters() : [];
 
@@ -269,7 +288,8 @@ export class CdpCleanerDaemon {
       negTs > 0 &&
       Date.now() - negTs < 15_000 &&
       overrideDelimiter === undefined &&
-      overrideEnabled === undefined
+      overrideEnabled === undefined &&
+      overrideDecoratorEnabled === undefined
     ) {
       this.status = {
         ...this.status,
@@ -322,7 +342,9 @@ export class CdpCleanerDaemon {
       const candidates = Array.isArray(rawTargets)
         ? rawTargets.filter(isEligibleChatTarget)
         : [];
-      const script = buildClientCleanerScript(delimiter, enabled, extraDelims);
+      const cleanerCall = buildClientCleanerScript(delimiter, enabled, extraDelims);
+      const decoratorCall = buildClientDecoratorScript(decoratorEnabled);
+      const script = `(() => { const c = ${cleanerCall}; const d = ${decoratorCall}; return c && c.skipped ? c : { cleaner: c, decorator: d }; })()`;
       const activeTargets = [];
 
       await Promise.all(

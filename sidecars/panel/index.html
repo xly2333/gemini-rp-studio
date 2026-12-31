@@ -56,6 +56,9 @@
               <span class="seg-sub">完整模拟</span>
             </button>
           </div>
+          <div class="pure-agent-tip">
+            纯净扮演：输入框 <code>+</code> → <code>🤖</code> 选 <strong>rp-pure</strong>（0全局规则/0工具，省~1.4万t）或 <strong>rp-worldbook</strong>
+          </div>
         </section>
 
         <section class="panel-block" aria-labelledby="secSpacer">
@@ -181,43 +184,18 @@
               <button type="button" class="seg-btn" data-pov="1st">1st 剧中</button>
             </div>
           </div>
-          <div class="switch-list">
-            <label class="switch-row" for="swPacing">
-              <span class="sw-meta">
-                <span class="sw-title">单节拍推进与防抢戏</span>
-                <span class="sw-desc">停在玩家决策点，禁止代写主角言行与复读</span>
-              </span>
-              <input id="swPacing" type="checkbox" role="switch" switch data-module="pacingAutonomy">
-            </label>
-            <label class="switch-row" for="swOmni">
-              <span class="sw-meta">
-                <span class="sw-title">反全知与物理边界</span>
-                <span class="sw-desc">120 度视野、隔墙消音与物理线索推理</span>
-              </span>
-              <input id="swOmni" type="checkbox" role="switch" switch data-module="omniPhysics">
-            </label>
-            <label class="switch-row" for="swProse">
-              <span class="sw-meta">
-                <span class="sw-title">五感写实与 3 轮去重</span>
-                <span class="sw-desc">连续三轮轮换动词与感官细节，去排比套话</span>
-              </span>
-              <input id="swProse" type="checkbox" role="switch" switch data-module="proseDedup">
-            </label>
-            <label class="switch-row" for="swHeader">
-              <span class="sw-meta">
-                <span class="sw-title">时间地点天气栏 (°C)</span>
-                <span class="sw-desc">每轮开头输出单行日期、24h 时间、地点与摄氏气温</span>
-              </span>
-              <input id="swHeader" type="checkbox" role="switch" switch data-module="headerBar">
-            </label>
-            <label class="switch-row" for="swCot">
-              <span class="sw-meta">
-                <span class="sw-title">极简标签回溯 CoT (&lt;50t)</span>
-                <span class="sw-desc">限制思考预算防高思考模型自我惊醒</span>
-              </span>
-              <input id="swCot" type="checkbox" role="switch" switch data-module="preflightCot">
-            </label>
+          <div class="sub-field">
+            <div class="preview-toolbar">
+              <span class="sub-label">文风引擎 (proseVariant)</span>
+              <span class="hint mono" id="proseDetectedHint">Auto</span>
+            </div>
+            <div class="seg-grid seg-3 compact" role="group" aria-label="文风引擎">
+              <button type="button" class="seg-btn" data-prose="auto">Auto 自适应</button>
+              <button type="button" class="seg-btn" data-prose="realism">Realism 写实</button>
+              <button type="button" class="seg-btn" data-prose="novel">Novel 小说</button>
+            </div>
           </div>
+          <div class="switch-list" id="fullModulesSwitchList"></div>
         </section>
 
         <section class="panel-block" aria-labelledby="secCdp">
@@ -232,6 +210,13 @@
                 <span class="sw-desc" id="cdpDetailText">流式跨分片零延迟隐藏，富文本复制自动剥离</span>
               </span>
               <input id="swCdpCleaner" type="checkbox" role="switch" switch>
+            </label>
+            <label class="switch-row" for="swUiDecorator">
+              <span class="sw-meta">
+                <span class="sw-title">纯文本状态栏 &amp; 潜台词卡片美化</span>
+                <span class="sw-desc">零 HTML 污染将 [日期|地点|°C] 与 [💭] 渲染为原生卡片</span>
+              </span>
+              <input id="swUiDecorator" type="checkbox" role="switch" switch>
             </label>
           </div>
           <div class="cdp-actions" id="cdpActionsRow">

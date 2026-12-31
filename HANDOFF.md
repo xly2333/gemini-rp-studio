@@ -1,6 +1,6 @@
 # Gemini RP Studio 交接与零上下文 AI 接手台账 (`HANDOFF.md`)
 
-> **最后更新**：2026-12-31 · **版本**：`v1.3.0`（完成第二轮三卷 `Carbon + High` 全仓审查闭环：根治全部 6 项并发/解析/边界隐患并实装 5 项高价值创作与隔离能力，`20/20` 正反向自检与三端 `--strict` 校验全绿）。
+> **最后更新**：2027-01-01 · **版本**：`v1.4.0`（实装零全局规则纯净扮演主代理 `agents/rp-pure` & `agents/rp-worldbook`、`Carbon/Neon` 真实模型自适应双文风、FF6 对白摩擦/Hybrid 被动体感边界/中文反套话词库、零 React 冲突 CDP 纯文本卡片装饰器 `dom_decorator` v1 及后台雷达节流，`22/22` 正反向自检与三端 `--strict` 校验全绿）。
 > **接手首读顺序**：① 本文件 `HANDOFF.md` → ② [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) → ③ [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) → ④ [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md) · 调研基线见 [`docs/RESEARCH_GEMINI4_AND_COMMUNITY.md`](docs/RESEARCH_GEMINI4_AND_COMMUNITY.md) 与 [`docs/decisions-injection-radar.md`](docs/decisions-injection-radar.md)。
 
 ---
@@ -11,7 +11,7 @@
    - 本仓库根目录即 Antigravity 原生插件包（含 `plugin.json`）。根目录放 `AGENTS.md` 会被 `agy plugin validate --strict` 判为警告失败；放入 `rules/AGENTS.md` 则会作为全局常驻规则注入用户所有开发会话，破坏 `Tech` 模式 **0 Token 零打扰**承诺。开发规约统一写在 [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md)。
 2. **20 KB (`20,480 B`) 单文件硬门禁与当前水位分布**：
    - 全仓文件受 `.git/hooks/pre-commit`（拦截 `>=20480 B`、UTF-8 BOM、CRLF 与凭证前缀）与 `scripts/selftest.mjs` 双重校验，必须为 **无 BOM UTF-8 + 纯 LF (`\n`) + `< 20,480 B`**，且禁建 `.github/workflows/`（本机静默 PAT 无 `workflow` scope）。
-   - 当前最高水位：`scripts/selftest_radar.mjs` (`19,981 B`)、`scripts/core_state.mjs` (`18,565 B`，已拆分出 `state_io.mjs` 与 `lore_and_presets.mjs`)、`sidecars/panel/index.html` (`18.3 KB`)、`sidecars/panel/app.js` (`18.2 KB`)。新增大型功能请保持单职责独立子模块。
+   - 当前最高水位：`scripts/selftest_radar.mjs` (`19,981 B`)、`sidecars/panel/index.html` (`~18.1 KB`)、`scripts/core_state.mjs` (`~16.2 KB`，已拆出 `state_io.mjs`、`prompt_lint.mjs`、`lore_and_presets.mjs`)、`sidecars/panel/app.js` (`~16.4 KB`，词库编辑与动态开关列表已拆入 `workbench_ui.js`)。新增功能请继续保持单职责独立子模块。
 3. **三目录拓扑与测试物理隔离**：
    - 改代码在工作区 `D:\AI\workspaces\gemini-rp-studio`；改完必须运行 `node ./scripts/sync_host.mjs` 原子镜像同步至宿主目录 `C:\Users\Administrator\.gemini\config\plugins\gemini-rp-studio`；
    - 用户真实运行数据位于外部 `C:\Users\Administrator\.gemini\antigravity\plugin_data\gemini-rp-studio\`（`state.json`、`conv_states.json`、`sessions.json`、`lore.json`、`radar_secret.json`、`prompts/`）；**任何测试必须显式设置 `RP_STUDIO_DATA_DIR=<临时目录>`，严禁触碰正式 `PLUGIN_DATA`**。
@@ -25,18 +25,19 @@
 
 | 模块路径 | 核心职责 | 关键时限 / 容量 / 门控参数 |
 | :--- | :--- | :--- |
-| `hooks.json` + `scripts/pre_invoke.mjs` | 模型调用前 `PreInvocation` 差量注入、代码仓自动护栏与设定便签拼装 | 钩子超时 **`5s`**；仅 `invocationNum === 0` 执行；同会话 16 位指纹未变 **`< 5ms`** 秒退 `{}`；识别 `package.json`/`pyproject.toml` 等代码仓默认保护为 `Tech` 0 注入 |
-| `scripts/state_io.mjs` + `scripts/core_state.mjs` | 跨进程 `PLUGIN_DATA` 对齐、PID 存活排他锁、词库拼装与实时语法校验 | `.lock` 含 `{pid, at}`（`3.5s` 且原 PID 已退出或 `15s` 超限自动回收）；会话指纹 LRU **`200`** 条；自定义词库上限 **`16 KB`** + 越狱词/`/+` 粘连检测 |
-| `scripts/session_scope.mjs` | 单会话独立状态隔离（默认 `session`）与空白页单次预置（`conv_states.json`） | 会话 `delimiter` 严格隔离不回写全局；零双文件嵌套锁；空白页预置 TTL **`30min`**（仅显式 `initialNumSteps <= 3` 新会话单次领用） |
+| `agents/{rp-pure.md,rp-worldbook.md}` | 官方 Custom Primary Agents（零全局 `AGENTS.md`、零 MCP、裁剪默认编程系统提示词） | `mainAgent: true`、`excludeDefaultComponents: true`、`inheritCustomizations: false`、`inheritMcp: false`；`rp-pure` 零工具（省 `~14,500t`），`rp-worldbook` 仅保留 `read/write/edit_file` 与 `/rp` `/spacer` |
+| `hooks.json` + `scripts/pre_invoke.mjs` | 模型调用前 `PreInvocation` 差量注入、真实模型文风路由、代码仓自动护栏与设定便签拼装 | 钩子超时 **`5s`**；仅 `invocationNum === 0` 执行；当 `modelName === "auto"` 时回退读取雷达探测的 `detectedModels[convId]`；同指纹 **`< 5ms`** 秒退 `{}` |
+| `scripts/{state_io,prompt_lint,core_state}.mjs` | 跨进程 `PLUGIN_DATA` 对齐、PID 存活排他锁、14 词库模型感知拼装与语法校验 | `.lock` 含 `{pid, at}`；会话指纹 LRU **`200`** 条；`proseVariant` 支持 `auto`（`Neon` 走 `novel`，`Carbon/Argon` 走 `realism`）/ `realism` / `novel`；自定义词库上限 **`16 KB`** |
+| `scripts/session_scope.mjs` | 单会话独立状态隔离（默认 `session`）、`detectedModels` 记忆与空白页单次预置 | 会话 `delimiter` 严格隔离不回写全局；同步宿主级 `cdpCleanerEnabled` 与 `uiDecoratorEnabled`；空白页预置 TTL **`30min`** |
 | `scripts/lore_and_presets.mjs` | 会话级剧情设定便签（`<lore_state>`）与预设克隆 / JSON 导入导出 / 会话重置 | 单会话便签上限 **`4,000` 字符**（LRU **`200`** 条）；支持 `reanchor`（省流）/ `always` / `off`；导出严格剔除任何密钥 |
-| `scripts/ctl.mjs` + `skills/{rp,spacer}/` | `/rp`、`/spacer` 斜杠技能与终端统一 CLI 控制器 | 自动读取宿主 `ANTIGRAVITY_CONVERSATION_ID` / `--conv` / `--new-chat` / `--global`；支持 `lore`、`clone`、`reset`、`export`、`import` |
-| `sidecars/panel/{http_security.mjs,main.mjs}` | `sidecar_sdk` 右侧面板 HTTP/API 服务、跨站 `403` 防护与容错解析 | `parseBody` 兼容 JSON/查询串且限制 **`<= 128 KB`**；`runShortcutHelper` 单飞锁（`8s` 超时） |
-| `sidecars/panel/{dom_cleaner.mjs,cdp_cleaner.mjs}` | 本地 CDP 流式跨 `SPAN` 实时 `@@` 隐身 v3 + 混排富文本干净复制 | 跨 `Intl.Segmenter` 逐字 `<span>` 行内流零延迟剥离（保留 React `<span>` 壳节点，自包含闭包热替换旧版）；`onCopy` 同步保留 `text/html` 标签与行内 `<code>a@@b</code>` |
+| `scripts/ctl.mjs` + `skills/{rp,spacer}/` | `/rp`、`/spacer` 斜杠技能与终端统一 CLI 控制器 | 支持 `prose <auto\|realism\|novel>`、`toggle <dialogue\|cliche\|thought\|decorator\|...>`、`lore`、`clone`、`reset`、`export`、`import` |
+| `sidecars/panel/{http_security.mjs,main.mjs}` | `sidecar_sdk` 右侧面板 HTTP/API 服务、跨站 `403` 防护与后台雷达端口门控 | `parseBody` 限制 **`<= 128 KB`**；`radarTimer`（`4s`）仅在 CDP 处于 `active/paused` 时巡检 |
+| `sidecars/panel/{dom_cleaner,dom_decorator,cdp_cleaner}.mjs` | 本地 CDP 流式跨 `SPAN` 实时 `@@` 隐身 v3 + 富文本干净复制 + 零冲突纯文本卡片美化 v1 | `dom_cleaner` v3 只改 `TextNode.nodeValue`；`dom_decorator` v1 仅向独立 `<p>` 打 `data-rp-card="header\|thought"` 属性并挂单条 `<style>`（零节点包裹/删改，绝不触发 React `removeChild` 崩溃） |
 | `sidecars/panel/radar_log_scanner.mjs` | 第一层雷达：`language_server.log` 与 CLI 日志 `StringDecoder` 流式尾扫 | `StringDecoder('utf8')` 防多字节中文跨切片乱码；剔除 `> 7d` 陈旧日志；当前步严格归属窗 **`[startedAt - 1s, completedAt + 3s]`** |
 | `sidecars/panel/radar_secret.mjs` | 可选免费 AI Studio Key `0600` 原子隔离存储与 `:countTokens` | 原子写盘 + `0600`；内存 LRU **`128`** 条；外网 **`1.5s`** 超时无缝回退本地估算 |
-| `sidecars/panel/{radar_classifier.mjs,radar_engine.mjs}` | 第二层雷达：步进差分、按会话分桶单飞锁与近 10 轮残差历史条 | `inFlightByKey` 按 `convId` 隔离防串台；`historyByConv` 保留每会话近 **`10`** 轮残差；`Tech` 态绝对豁免改档 |
-| `sidecars/panel/{index.html,styles.css,app.js,radar_ui.js,workbench_ui.js}` | 四档 `@container` 自适应三标签工作台 | `apiCall` **`8.5s`** 超时；顶层标准 CSS 变量；三标签（实时预览 / 词库微调带实时校验 / 便签与预设克隆导入导出） |
-| `scripts/{selftest.mjs,selftest_dom_and_http.mjs,selftest_radar.mjs,sync_host.mjs}` | 零依赖 `20/20` 正反向自检套件与原子 SHA-256 宿主镜像同步器 | 全程强制使用临时 `RP_STUDIO_DATA_DIR` 物理隔离 |
+| `sidecars/panel/{radar_classifier,radar_engine}.mjs` | 第二层雷达：步进差分、真实底层模型捕获、12s 静默缓存与近 10 轮残差历史条 | 自动将 `GeneratorMetadata` 真实模型写入 `recordDetectedModel`；同 `lastStepIdx` 12s 内免重扫日志；`getSnapshot('')` 禁兜底首个会话防串台 |
+| `sidecars/panel/{index.html,styles.css,app.js,radar_ui.js,workbench_ui.js}` | 四档 `@container` 自适应三标签工作台 | 含纯净扮演主代理引导条、`Auto/Realism/Novel` 文风引擎切换、卡片美化开关及 14 词库在线微调校验 |
+| `scripts/{selftest,selftest_dom_and_http,selftest_radar,sync_host}.mjs` | 零依赖 `22/22` 正反向自检套件与 `57` 文件原子 SHA-256 宿主镜像同步器 | 全程强制使用临时 `RP_STUDIO_DATA_DIR` 物理隔离 |
 
 ---
 
@@ -48,7 +49,8 @@
 | `e839055` / `1403081` | 适配宿主 `plugin://` 自定义协议（`/preload.js` + IIFE + `X-Sidecar-Token` + 异步 `execFile`），解决首开 `401` 与主线程阻塞 |
 | `c423920` / `cb11854` (`v1.1.0`) | 实装双层 `Injection Radar` 风控雷达并完成首轮 `Carbon + High` 全仓审计加固（`14/14` 自检全绿） |
 | `7d92a95` (`v1.2.1`) | 根治流式 `Intl.Segmenter` 逐字拆 `SPAN` 延迟隐藏问题（`dom_cleaner` v2）并实装默认单会话独立隔离（`session_scope.mjs`） |
-| `v1.3.0` (当前) | 完成第二轮 `Carbon + High` 全量审查闭环：拆出 `state_io.mjs` / `lore_and_presets.mjs` / `http_security.mjs` / `workbench_ui.js`；修复 `parseBody` 容错、分会话单飞锁、无嵌套双文件锁、UTF-8 多字节流式日志解码与富文本 `onCopy`（`dom_cleaner` v3）；新增代码仓自动防误触护栏（`codeRepoGuard`）、会话 `<lore_state>` 设定便签、预设克隆/JSON 导入导出、词库实时分词校验与雷达近 10 轮残差历史条（`20/20` 自检全绿） |
+| `9a3d826` (`v1.3.0`) | 第二轮 `Carbon + High` 全量审查闭环：拆出 `state_io.mjs` / `lore_and_presets.mjs` / `http_security.mjs` / `workbench_ui.js`；实装 `dom_cleaner` v3、`codeRepoGuard`、`<lore_state>` 便签、预设克隆导入导出、词库实时语法校验与近 10 轮残差历史条 |
+| `v1.4.0` (当前) | 实装官方零全局规则纯净主代理 `agents/rp-pure.md`（0 工具/0 全局 `AGENTS.md`/0 MCP，省 `~14,500t`）与 `agents/rp-worldbook.md`（仅文件读写存档）；新增 `Carbon/Argon`（写实）vs `Neon`（小说）真实模型自适应双文风、对白摩擦 `dialogueAgency`、`Hybrid` 被动体感边界、中文反套话 `cjkAntiCliche`、末尾单行潜台词 `innerThought` 与零 React 冲突的 CDP 卡片视觉装饰器 `dom_decorator.mjs` v1（`22/22` 自检全绿） |
 
 ---
 
