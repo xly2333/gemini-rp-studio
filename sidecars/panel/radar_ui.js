@@ -117,9 +117,6 @@ function renderRadarSection(snap) {
 }
 
 function bindRadarEvents({ apiCall, patchState, renderSnapshot, showToast }) {
-  const hostConvId =
-    new URLSearchParams(window.location.search || '').get('conversationId') || '';
-
   el('swAutoMitigate')?.addEventListener('change', (ev) => {
     void patchState(
       { autoMitigate: ev.target.checked },
@@ -129,9 +126,7 @@ function bindRadarEvents({ apiCall, patchState, renderSnapshot, showToast }) {
 
   el('btnRadarScan')?.addEventListener('click', async () => {
     try {
-      const snap = await apiCall('/api/radar/scan', 'POST', {
-        conversationId: hostConvId,
-      });
+      const snap = await apiCall('/api/radar/scan', 'POST', {});
       renderSnapshot(snap);
       showToast(`雷达扫描完成：${snap.radar?.label || '已更新'}`);
     } catch (err) {

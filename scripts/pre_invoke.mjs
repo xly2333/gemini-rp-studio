@@ -5,9 +5,9 @@ import {
   assemblePromptPayload,
   computeConfigHash,
   loadSessions,
-  loadState,
   saveSessions,
 } from './core_state.mjs';
+import { loadEffectiveState } from './session_scope.mjs';
 
 function emitEmptyAndExit() {
   process.stdout.write('{}\n');
@@ -24,9 +24,16 @@ export function evaluatePreInvocation(input, env = process.env) {
   }
 
   const convId = String(input.conversationId || 'default').trim() || 'default';
-  const state = loadState(env);
   const sessions = loadSessions(env);
   const prev = sessions[convId] || null;
+  const isFreshConversation =
+    !prev &&
+    (input.initialNumSteps === undefined ||
+      input.initialNumSteps === null ||
+      Number(input.initialNumSteps) <= 3);
+  const state = loadEffectiveState(convId, env, {
+    claimPendingNewConv: isFreshConversation,
+  });
   const hash = computeConfigHash(state, env);
 
   // 纯开发态新会话且未开插桩：零写入、零注入、零打扰

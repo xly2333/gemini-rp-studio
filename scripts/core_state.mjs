@@ -222,7 +222,7 @@ function sleepSyncMs(ms) {
   }
 }
 
-function withFileLock(targetFile, fn) {
+export function withFileLock(targetFile, fn) {
   const lockFile = `${targetFile}.lock`;
   mkdirSync(path.dirname(targetFile), { recursive: true });
   let acquired = false;

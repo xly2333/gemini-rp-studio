@@ -2,272 +2,22 @@ import { existsSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { sanitizeDelimiter } from '../../scripts/core_state.mjs';
+import { DOM_CLEANER_VERSION, installDomCleanerInWindow } from './dom_cleaner.mjs';
 
-/**
- * 浏览器端幂等 DOM 隐身清洗与干净复制引擎。
- * 同时供 CDP Runtime.evaluate 序列化注入、离线 app.asar 备选注入与自动化 DOM 自测直接调用。
- */
-export function installDomCleanerInWindow(win, initialDelimiter = '@@', initialEnabled = true) {
-  const doc = win && win.document;
-  if (!doc || !doc.documentElement) {
-    return { status: 'no_document' };
-  }
-  if (
-    doc.documentElement.dataset?.rpStudioPanel === 'true' ||
-    doc.title === 'RP Studio'
-  ) {
-    return { skipped: 'self_panel' };
-  }
+export { DOM_CLEANER_VERSION, installDomCleanerInWindow };
 
-  function escapeRe(str) {
-    return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  }
-
-  function buildRegex(delim) {
-    return new RegExp(`[ \\t]*${escapeRe(delim)}[ \\t]*`, 'g');
-  }
-
-  if (win.__rpStudioCleaner && typeof win.__rpStudioCleaner.update === 'function') {
-    win.__rpStudioCleaner.update(initialDelimiter, initialEnabled);
-    return {
-      status: 'updated',
-      enabled: win.__rpStudioCleaner.enabled,
-      delimiter: win.__rpStudioCleaner.delimiter,
-    };
-  }
-
-  const SKIP_TAGS = new Set([
-    'PRE',
-    'CODE',
-    'TEXTAREA',
-    'INPUT',
-    'SCRIPT',
-    'STYLE',
-    'NOSCRIPT',
-    'TEMPLATE',
-  ]);
-
-  const pendingTimers = new WeakMap();
-  const partialRetryCounts = new WeakMap();
-
-  const api = {
-    delimiter: String(initialDelimiter || '@@'),
-    enabled: Boolean(initialEnabled),
-    regex: buildRegex(initialDelimiter || '@@'),
-    observer: null,
-  };
-
-  function isProtectedNode(node) {
-    if (!node) return true;
-    let cur = node.nodeType === 1 ? node : node.parentElement;
-    if (!cur) return true;
-    while (cur) {
-      const tag = cur.tagName ? cur.tagName.toUpperCase() : '';
-      if (SKIP_TAGS.has(tag)) return true;
-      if (cur.isContentEditable === true) return true;
-      if (typeof cur.getAttribute === 'function') {
-        const ce = cur.getAttribute('contenteditable');
-        if (ce === '' || ce === 'true' || ce === 'plaintext-only') return true;
-        if (cur.getAttribute('data-rp-raw') === 'true') return true;
-      }
-      if (cur.parentElement) {
-        cur = cur.parentElement;
-      } else {
-        const root = typeof cur.getRootNode === 'function' ? cur.getRootNode() : null;
-        cur = root && root.host ? root.host : null;
-      }
-    }
-    return false;
-  }
-
-  function getTrailingPartialLength(text, delim) {
-    if (!text || !delim || delim.length < 2) return 0;
-    for (let k = delim.length - 1; k >= 1; k -= 1) {
-      if (text.endsWith(delim.slice(0, k))) {
-        return k;
-      }
-    }
-    return 0;
-  }
-
-  function tryBridgeSplitSibling(textNode, partialLen) {
-    const delim = api.delimiter;
-    const remainder = delim.slice(partialLen);
-    let next = textNode.nextSibling;
-    while (next && next.nodeType === 3 && next.nodeValue === '') {
-      next = next.nextSibling;
-    }
-    if (!next || next.nodeType !== 3 || isProtectedNode(next)) return false;
-    const nextVal = next.nodeValue || '';
-    if (!nextVal.startsWith(remainder)) return false;
-
-    const leftBase = (textNode.nodeValue || '').slice(0, -partialLen).replace(/[ \t]+$/, '');
-    const rightBase = nextVal.slice(remainder.length).replace(/^[ \t]+/, '');
-    if (textNode.nodeValue !== leftBase) textNode.nodeValue = leftBase;
-    const rightCleaned = rightBase.replace(api.regex, '');
-    if (next.nodeValue !== rightCleaned) next.nodeValue = rightCleaned;
-    return true;
-  }
-
-  function schedulePartialRecheck(textNode) {
-    if (pendingTimers.has(textNode)) return;
-    const retries = partialRetryCounts.get(textNode) || 0;
-    if (retries >= 3) return;
-    partialRetryCounts.set(textNode, retries + 1);
-    const timerId = setTimeout(() => {
-      pendingTimers.delete(textNode);
-      if (!api.enabled || !textNode.isConnected) return;
-      cleanTextNode(textNode, true);
-    }, 120);
-    pendingTimers.set(textNode, timerId);
-  }
-
-  function cleanTextNode(textNode, fromDelayedCheck = false) {
-    if (!api.enabled || !api.delimiter) return;
-    if (!textNode || textNode.nodeType !== 3) return;
-    const raw = textNode.nodeValue;
-    if (!raw) return;
-    if (isProtectedNode(textNode)) return;
-
-    let working = raw;
-    if (working.includes(api.delimiter)) {
-      working = working.replace(api.regex, '');
-    }
-
-    const partialLen = getTrailingPartialLength(working, api.delimiter);
-    if (partialLen > 0) {
-      if (working !== raw) {
-        textNode.nodeValue = working;
-      }
-      if (!tryBridgeSplitSibling(textNode, partialLen) && !fromDelayedCheck) {
-        schedulePartialRecheck(textNode);
-      }
-      return;
-    }
-
-    if (working !== raw) {
-      textNode.nodeValue = working;
-    }
-  }
-
-  function scanSubtree(root) {
-    if (!api.enabled || !root) return;
-    if (root.nodeType === 3) {
-      cleanTextNode(root, false);
-      return;
-    }
-    if (root.nodeType !== 1 && root.nodeType !== 9 && root.nodeType !== 11) return;
-    if (root.nodeType === 1 && isProtectedNode(root)) return;
-
-    const filter = win.NodeFilter ? win.NodeFilter.SHOW_TEXT : 4;
-    const walker = doc.createTreeWalker(root, filter);
-    const nodes = [];
-    let current = walker.nextNode();
-    while (current) {
-      nodes.push(current);
-      current = walker.nextNode();
-    }
-    for (const n of nodes) {
-      cleanTextNode(n, false);
-    }
-  }
-
-  function cleanCopyPayload(rawText, contextNode = null) {
-    if (!api.enabled || !api.delimiter || typeof rawText !== 'string') return rawText;
-    if (contextNode && isProtectedNode(contextNode)) return rawText;
-    if (!rawText.includes(api.delimiter)) return rawText;
-    return rawText.replace(api.regex, '');
-  }
-
-  function onCopy(ev) {
-    if (!api.enabled || !api.delimiter) return;
-    const active = doc.activeElement;
-    if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) {
-      return;
-    }
-    if (ev.target && isProtectedNode(ev.target)) {
-      return;
-    }
-    const sel = typeof win.getSelection === 'function' ? win.getSelection() : null;
-    if (!sel || sel.isCollapsed) return;
-    if (
-      sel.anchorNode &&
-      sel.focusNode &&
-      isProtectedNode(sel.anchorNode) &&
-      isProtectedNode(sel.focusNode)
-    ) {
-      return;
-    }
-    const selectedText = sel.toString();
-    if (!selectedText || !selectedText.includes(api.delimiter)) return;
-    if (ev.clipboardData && typeof ev.clipboardData.setData === 'function') {
-      ev.clipboardData.setData('text/plain', selectedText.replace(api.regex, ''));
-      ev.preventDefault();
-    }
-  }
-
-  doc.addEventListener('copy', onCopy, true);
-
-  if (typeof win.MutationObserver === 'function') {
-    api.observer = new win.MutationObserver((mutations) => {
-      if (!api.enabled) return;
-      for (const m of mutations) {
-        if (m.type === 'characterData') {
-          cleanTextNode(m.target, false);
-        } else if (m.type === 'childList' && m.addedNodes) {
-          for (const added of m.addedNodes) {
-            scanSubtree(added);
-            if (
-              added.nodeType === 3 &&
-              added.previousSibling &&
-              added.previousSibling.nodeType === 3
-            ) {
-              cleanTextNode(added.previousSibling, true);
-            }
-          }
-        }
-      }
-    });
-    api.observer.observe(doc.documentElement, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-    });
-  }
-
-  api.scanNow = () => scanSubtree(doc.body || doc.documentElement);
-  api.cleanCopyPayload = cleanCopyPayload;
-  api.isProtectedNode = isProtectedNode;
-  api.update = (nextDelimiter, nextEnabled) => {
-    const cleanDelim = String(nextDelimiter || '@@').trim() || '@@';
-    api.delimiter = cleanDelim;
-    api.enabled = Boolean(nextEnabled);
-    api.regex = buildRegex(cleanDelim);
-    if (api.enabled) {
-      api.scanNow();
-    }
-  };
-  api.destroy = () => {
-    api.enabled = false;
-    if (api.observer) api.observer.disconnect();
-    doc.removeEventListener('copy', onCopy, true);
-    delete win.__rpStudioCleaner;
-  };
-
-  win.__rpStudioCleaner = api;
-  if (api.enabled) {
-    api.scanNow();
-  }
-  return {
-    status: 'installed',
-    enabled: api.enabled,
-    delimiter: api.delimiter,
-  };
-}
-
-export function buildClientCleanerScript(delimiter = '@@', enabled = true) {
+export function buildClientCleanerScript(
+  delimiter = '@@',
+  enabled = true,
+  extraDelimiters = []
+) {
   const safeDelim = sanitizeDelimiter(delimiter, '@@');
-  return `(${installDomCleanerInWindow.toString()})(globalThis, ${JSON.stringify(safeDelim)}, ${Boolean(enabled)});`;
+  const safeExtras = Array.isArray(extraDelimiters)
+    ? extraDelimiters
+        .map((d) => sanitizeDelimiter(d, ''))
+        .filter((d) => Boolean(d) && d !== safeDelim)
+    : [];
+  return `(${installDomCleanerInWindow.toString()})(globalThis, ${JSON.stringify(safeDelim)}, ${Boolean(enabled)}, ${JSON.stringify(safeExtras)});`;
 }
 
 export function getDevToolsPortFileCandidates(env = process.env) {
@@ -390,6 +140,13 @@ export function evaluateOverCdpWebSocket(
         if (msg.id === 1) {
           if (msg.error) {
             finish(new Error(msg.error.message || 'Runtime.evaluate error'));
+          } else if (msg.result?.exceptionDetails) {
+            const ex = msg.result.exceptionDetails;
+            finish(
+              new Error(
+                ex.exception?.description || ex.text || 'Runtime.evaluate uncaught exception'
+              )
+            );
           } else {
             finish(null, msg.result?.result?.value ?? null);
           }
@@ -432,8 +189,9 @@ function isEligibleChatTarget(target) {
 }
 
 export class CdpCleanerDaemon {
-  constructor({ getState, pollIntervalMs = 3000 } = {}) {
+  constructor({ getState, getExtraDelimiters = null, pollIntervalMs = 3000 } = {}) {
     this.getState = getState;
+    this.getExtraDelimiters = getExtraDelimiters;
     this.pollIntervalMs = pollIntervalMs;
     this.timer = null;
     this.syncInFlight = null;
@@ -489,6 +247,8 @@ export class CdpCleanerDaemon {
       overrideEnabled !== undefined
         ? Boolean(overrideEnabled)
         : Boolean(currentState.cdpCleanerEnabled ?? true);
+    const extraDelims =
+      typeof this.getExtraDelimiters === 'function' ? this.getExtraDelimiters() : [];
 
     const portInfo = readActivePortInfo();
     if (!portInfo.found || !portInfo.port) {
@@ -505,7 +265,12 @@ export class CdpCleanerDaemon {
     }
 
     const negTs = this.negativePortCache.get(portInfo.port) || 0;
-    if (negTs > 0 && Date.now() - negTs < 15_000 && overrideDelimiter === undefined && overrideEnabled === undefined) {
+    if (
+      negTs > 0 &&
+      Date.now() - negTs < 15_000 &&
+      overrideDelimiter === undefined &&
+      overrideEnabled === undefined
+    ) {
       this.status = {
         ...this.status,
         portStatus: 'unreachable_cached',
@@ -557,7 +322,7 @@ export class CdpCleanerDaemon {
       const candidates = Array.isArray(rawTargets)
         ? rawTargets.filter(isEligibleChatTarget)
         : [];
-      const script = buildClientCleanerScript(delimiter, enabled);
+      const script = buildClientCleanerScript(delimiter, enabled, extraDelims);
       const activeTargets = [];
 
       await Promise.all(

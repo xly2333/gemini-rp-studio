@@ -32,8 +32,10 @@
 | **CDP 守护豁免自身与侧栏扩展**（禁洗掉面板预览框或其它 `plugin://` 视图的 `@@`） | `cdp_cleaner.mjs` 过滤 `plugin://` + `index.html` `data-rp-studio-panel="true"`，`selftest.mjs` 实测跳过 |
 | **`PreInvocation` 防抖与严格 protojson**（`invocationNum > 0` 必退 `{}`，禁多余顶层键，双层 `systemMessage`） | `scripts/selftest.mjs` 启动真实子进程覆盖 10 项状态机流转 |
 | **`prompts/*` 分词洁净度**（正向电报流 `key -> value`，禁传统越狱词，禁单词间 `/` 与 `+` 粘连） | `scripts/selftest.mjs` 逐文件扫描全部 10 个词库 |
-| **`Injection Radar` 防误报与自动对冲护栏**（`Tech` 态豁免、工具/技能轮豁免、长输入无 Key 防假 `+55`、日志 `inode` 轮转与时间窗防跨窗串台、单步去重、密钥 `0600` 跨目录缓存隔离零明文泄露） | `scripts/selftest_radar.mjs`（由 `selftest.mjs` 自动串联执行，共 `14/14` 正反向套件） |
-| **跨进程文件锁、跨站 `403` 防护与前端防闪回**（`state.json`/`sessions.json` `.lock` 排他锁、`isTrustedSidecarRequest` 拦 `cross-site`、`mutationSeq` 丢弃过时轮询、`[hidden]` `!important` 防 flex 覆盖） | `core_state.mjs` + `main.mjs` + `app.js` + `styles.css` + `selftest.mjs` 容错套件 |
+| **`Injection Radar` 防误报与自动对冲护栏**（`Tech` 态豁免、工具/技能轮豁免、长输入无 Key 防假 `+55`、日志 `inode` 轮转与时间窗防跨窗串台、单步去重、密钥 `0600` 跨目录缓存隔离零明文泄露） | `scripts/selftest_radar.mjs`（由 `selftest.mjs` 自动串联执行，共 `16/16` 正反向套件） |
+| **宿主流式 `Intl.Segmenter` 跨 `SPAN` 分片实时隐藏与序列化闭包自包含**（流式吐字期间标点被拆为 `<span>@</span><span>@</span>`，须在块内行内流跨节点剥离 `nodeValue` 且禁删 React `<span>` 壳节点；`.toString()` 注入函数禁引用外部模块变量） | `sidecars/panel/dom_cleaner.mjs` v2 + `scripts/selftest.mjs` 真实 `Intl.Segmenter` 分片断言与 `new Function` 纯净作用域门禁 |
+| **单会话独立作用域防跨对话串台注入**（默认 `scopeMode: "session"` 按 `conversationId` 存入 `conv_states.json`，`GET /api/state?conversationId=` 适配 `sidecar_sdk` `data.conversationId` 解析；空白页预置仅由下一条 `initialNumSteps <= 3` 新对话单次领用） | `scripts/session_scope.mjs` + `app.js` + `main.mjs` + `scripts/selftest.mjs` 多会话隔离与单次领用断言 |
+| **跨进程文件锁、跨站 `403` 防护与前端防闪回**（`state.json`/`sessions.json`/`conv_states.json` `.lock` 排他锁、`isTrustedSidecarRequest` 拦 `cross-site`、`mutationSeq` 丢弃过时轮询、`[hidden]` `!important` 防 flex 覆盖） | `core_state.mjs` + `session_scope.mjs` + `main.mjs` + `app.js` + `styles.css` + `selftest.mjs` 容错套件 |
 
 ## 4. 一键验收与同步命令
 

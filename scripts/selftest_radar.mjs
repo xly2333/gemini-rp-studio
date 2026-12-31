@@ -10,7 +10,8 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { assemblePromptPayload, loadState, saveState } from './core_state.mjs';
+import { assemblePromptPayload } from './core_state.mjs';
+import { loadEffectiveState, saveEffectiveState } from './session_scope.mjs';
 import { RadarEngine, analyzeTrajectoryTurn } from '../sidecars/panel/radar_engine.mjs';
 import { RadarLogScanner } from '../sidecars/panel/radar_log_scanner.mjs';
 import {
@@ -321,9 +322,10 @@ async function main() {
       assert.equal(dQuota.signal, 'thinking_quota_exhausted');
     });
 
-    await testCase('4. 自动对冲护栏：Tech 态绝对豁免、剧情态分级改档、单步去重防连加与异窗日志防误触', async () => {
+    await testCase('4. 自动对冲护栏：Tech 态绝对豁免、单会话隔离改档、单步去重防连加与异窗日志防误触', async () => {
       writeFileSync(logFile, '', 'utf8');
-      saveState(
+      saveEffectiveState(
+        'conv-mit',
         {
           profile: 'tech',
           spacerMode: 0,
@@ -362,20 +364,22 @@ async function main() {
       const snapTech = await engine.evaluateSample(danger419Sample);
       assert.equal(snapTech.signal, 'jailbreak_419');
       assert.equal(snapTech.mitigation.applied, false);
-      const stAfterTech = loadState(env);
+      const stAfterTech = loadEffectiveState('conv-mit', env);
       assert.equal(stAfterTech.modules.softMetaphor, false);
       assert.equal(stAfterTech.forceReanchorSeq, 0);
       assert.equal(stAfterTech.anchorRole, 'off');
 
-      // (b) 切至 rp_full 后连续轮询 4 次同一步骤：必须自动开启 softMetaphor + anchorRole=user + forceReanchorSeq 仅加 1！
-      saveState({ profile: 'rp_full' }, env);
+      // (b) 切至 rp_full 后连续轮询 4 次同一步骤：仅修改 conv-mit，且绝不污染隔壁 conv-other！
+      saveEffectiveState('conv-mit', { profile: 'rp_full' }, env);
       for (let i = 0; i < 4; i += 1) {
         await engine.evaluateSample(danger419Sample);
       }
-      const stAfterRp = loadState(env);
+      const stAfterRp = loadEffectiveState('conv-mit', env);
       assert.equal(stAfterRp.modules.softMetaphor, true);
       assert.equal(stAfterRp.anchorRole, 'user');
       assert.equal(stAfterRp.forceReanchorSeq, 1, 'Must deduplicate auto-mitigation per step!');
+      assert.equal(loadEffectiveState('conv-other', env).profile, 'tech', 'Mitigation must NOT leak across sessions');
+      assert.equal(engine.getSnapshot('conv-other').rollbackAdvised, false);
       const assembled = assemblePromptPayload(stAfterRp, {}, env);
       assert.ok(assembled.badgeText.includes('🛡️'), 'Badge must reflect active auto-mitigation');
 
@@ -413,7 +417,7 @@ async function main() {
       };
       const snapOutWindow = await engine.evaluateSample(stepNextSample);
       assert.equal(snapOutWindow.signal, 'normal');
-      assert.equal(loadState(env).spacerMode, 0, 'Out-of-window Sonar log must NOT escalate spacerMode!');
+      assert.equal(loadEffectiveState('conv-mit', env).spacerMode, 0, 'Out-of-window Sonar log must NOT escalate spacerMode!');
 
       // (d) 写入严格落在当前步骤时间窗内的 Sonar Triggered: true -> 必须自动把 spacerMode 从 0 升至 2！
       writeFileSync(
@@ -424,7 +428,7 @@ async function main() {
       );
       const snapInWindow = await engine.evaluateSample(stepNextSample);
       assert.equal(snapInWindow.signal, 'sonar_triggered');
-      assert.equal(loadState(env).spacerMode, 2, 'In-window Sonar log must escalate spacerMode 0 -> 2');
+      assert.equal(loadEffectiveState('conv-mit', env).spacerMode, 2, 'In-window Sonar log must escalate spacerMode 0 -> 2');
     });
   } finally {
     rmSync(tmpRoot, { recursive: true, force: true });

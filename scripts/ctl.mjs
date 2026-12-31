@@ -5,10 +5,18 @@ import {
   assemblePromptPayload,
   getStatePaths,
   isValidDelimiter,
-  loadState,
   normalizeProfileInput,
-  saveState,
 } from './core_state.mjs';
+import {
+  VALID_SCOPE_MODES,
+  getScopeInfo,
+  loadEffectiveState,
+  saveEffectiveState,
+  setScopeMode,
+} from './session_scope.mjs';
+
+const BRAIN_UUID_RE =
+  /[\\/]brain[\\/]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:[\\/]|$)/i;
 
 const MODULE_ALIASES = {
   pacing: 'pacingAutonomy',
@@ -48,13 +56,67 @@ function parseBoolArg(raw, currentVal) {
   throw new Error(`Invalid toggle value "${raw}" (expected on|off)`);
 }
 
-function formatSummary(state, asJson = false) {
+function extractCliOptions(rawArgs) {
+  let asJson = false;
+  let forceGlobal = false;
+  let explicitConv = false;
+  let convId = '';
+  const positional = [];
+
+  for (let i = 0; i < rawArgs.length; i += 1) {
+    const a = rawArgs[i];
+    if (a === '--json') {
+      asJson = true;
+    } else if (a === '--global') {
+      forceGlobal = true;
+    } else if (a === '--new-chat') {
+      explicitConv = true;
+      convId = '';
+    } else if (a === '--conv' || a === '-c') {
+      explicitConv = true;
+      convId = String(rawArgs[i + 1] || '').trim();
+      i += 1;
+    } else if (a.startsWith('--conv=')) {
+      explicitConv = true;
+      convId = a.slice('--conv='.length).trim();
+    } else {
+      positional.push(a);
+    }
+  }
+
+  if (!explicitConv && !forceGlobal) {
+    const envConv = String(
+      process.env.RP_STUDIO_CONV_ID || process.env.ANTIGRAVITY_CONVERSATION_ID || ''
+    ).trim();
+    if (envConv) {
+      convId = envConv;
+    } else {
+      const m = BRAIN_UUID_RE.exec(process.cwd());
+      if (m) convId = m[1];
+    }
+  }
+
+  return { asJson, forceGlobal, convId, args: positional };
+}
+
+function formatSummary(state, convId = '', forceGlobal = false, asJson = false) {
   const payload = assemblePromptPayload(state);
   const paths = getStatePaths();
+  const scopeInfo = getScopeInfo(convId);
   const enabledModules = MODULE_KEYS.filter((k) => state.modules[k]);
+  const targetLabel =
+    forceGlobal || scopeInfo.scopeMode === 'global'
+      ? 'global (all-chats)'
+      : scopeInfo.conversationId
+        ? `session:${scopeInfo.conversationId.slice(0, 8)}`
+        : 'session:next-new-chat';
+
   if (asJson) {
     return JSON.stringify(
       {
+        scopeMode: scopeInfo.scopeMode,
+        target: targetLabel,
+        conversationId: scopeInfo.conversationId,
         profile: state.profile,
         spacerMode: state.spacerMode,
         delimiter: state.delimiter,
@@ -76,22 +138,31 @@ function formatSummary(state, asJson = false) {
   const modLabel =
     payload.activeModules.length > 0 ? payload.activeModules.join(', ') : 'none';
   return [
-    `[RP Studio] profile=${state.profile} | spacer=${state.spacerMode} (${state.delimiter}) | pov=${state.pov} | anchor=${state.anchorRole} | ~${payload.estimatedTokens} tokens`,
+    `[RP Studio] target=${targetLabel} | profile=${state.profile} | spacer=${state.spacerMode} (${state.delimiter}) | pov=${state.pov} | anchor=${state.anchorRole} | ~${payload.estimatedTokens} tokens`,
     `  active_modules: ${modLabel} | softMetaphor=${state.modules.softMetaphor ? 'on' : 'off'} | autoMitigate=${state.autoMitigate ? 'on' : 'off'} | reanchor_seq=${state.forceReanchorSeq}`,
-    `  state_file: ${paths.stateFile}`,
+    `  data_dir: ${paths.dataDir}`,
   ].join('\n');
 }
 
 function main() {
-  const rawArgs = process.argv.slice(2);
-  const asJson = rawArgs.includes('--json');
-  const args = rawArgs.filter((a) => a !== '--json');
+  const { asJson, forceGlobal, convId, args } = extractCliOptions(process.argv.slice(2));
   const cmd = (args[0] || 'status').toLowerCase();
+  const saveOpts = { forceGlobal };
 
   try {
     if (cmd === 'status') {
-      const state = loadState();
-      console.log(formatSummary(state, asJson));
+      const state = loadEffectiveState(convId);
+      console.log(formatSummary(state, convId, forceGlobal, asJson));
+      return;
+    }
+
+    if (cmd === 'scope') {
+      const mode = String(args[1] || '').trim().toLowerCase();
+      if (!VALID_SCOPE_MODES.includes(mode)) {
+        throw new Error(`Usage: node ./scripts/ctl.mjs scope <${VALID_SCOPE_MODES.join('|')}>`);
+      }
+      const next = setScopeMode(mode, convId);
+      console.log(formatSummary(next, convId, mode === 'global', asJson));
       return;
     }
 
@@ -100,8 +171,8 @@ function main() {
       if (!nextProfile) {
         throw new Error('Usage: node ./scripts/ctl.mjs profile <tech|rp_lite|rp_full>');
       }
-      const next = saveState({ profile: nextProfile });
-      console.log(formatSummary(next, asJson));
+      const next = saveEffectiveState(convId, { profile: nextProfile }, process.env, saveOpts);
+      console.log(formatSummary(next, convId, forceGlobal, asJson));
       return;
     }
 
@@ -119,8 +190,8 @@ function main() {
         }
         patch.delimiter = String(args[2]).trim();
       }
-      const next = saveState(patch);
-      console.log(formatSummary(next, asJson));
+      const next = saveEffectiveState(convId, patch, process.env, saveOpts);
+      console.log(formatSummary(next, convId, forceGlobal, asJson));
       return;
     }
 
@@ -131,12 +202,12 @@ function main() {
           `Usage: node ./scripts/ctl.mjs toggle <${MODULE_KEYS.join('|')}> [on|off]`
         );
       }
-      const current = loadState();
+      const current = loadEffectiveState(convId);
       if (ROOT_BOOL_ALIASES[keyRaw]) {
         const rootKey = ROOT_BOOL_ALIASES[keyRaw];
         const nextVal = parseBoolArg(args[2], current[rootKey]);
-        const next = saveState({ [rootKey]: nextVal });
-        console.log(formatSummary(next, asJson));
+        const next = saveEffectiveState(convId, { [rootKey]: nextVal }, process.env, saveOpts);
+        console.log(formatSummary(next, convId, forceGlobal, asJson));
         return;
       }
       const modKey = MODULE_ALIASES[keyRaw];
@@ -146,8 +217,13 @@ function main() {
         );
       }
       const nextVal = parseBoolArg(args[2], current.modules[modKey]);
-      const next = saveState({ modules: { [modKey]: nextVal } });
-      console.log(formatSummary(next, asJson));
+      const next = saveEffectiveState(
+        convId,
+        { modules: { [modKey]: nextVal } },
+        process.env,
+        saveOpts
+      );
+      console.log(formatSummary(next, convId, forceGlobal, asJson));
       return;
     }
 
@@ -156,8 +232,8 @@ function main() {
       if (!VALID_POVS.includes(pov)) {
         throw new Error(`Usage: node ./scripts/ctl.mjs pov <${VALID_POVS.join('|')}>`);
       }
-      const next = saveState({ pov });
-      console.log(formatSummary(next, asJson));
+      const next = saveEffectiveState(convId, { pov }, process.env, saveOpts);
+      console.log(formatSummary(next, convId, forceGlobal, asJson));
       return;
     }
 
@@ -168,22 +244,27 @@ function main() {
           `Usage: node ./scripts/ctl.mjs anchor <${VALID_ANCHOR_ROLES.join('|')}>`
         );
       }
-      const next = saveState({ anchorRole });
-      console.log(formatSummary(next, asJson));
+      const next = saveEffectiveState(convId, { anchorRole }, process.env, saveOpts);
+      console.log(formatSummary(next, convId, forceGlobal, asJson));
       return;
     }
 
     if (cmd === 'reanchor') {
-      const next = saveState((curr) => ({
-        ...curr,
-        forceReanchorSeq: Number(curr.forceReanchorSeq || 0) + 1,
-      }));
-      console.log(formatSummary(next, asJson));
+      const next = saveEffectiveState(
+        convId,
+        (curr) => ({
+          ...curr,
+          forceReanchorSeq: Number(curr.forceReanchorSeq || 0) + 1,
+        }),
+        process.env,
+        saveOpts
+      );
+      console.log(formatSummary(next, convId, forceGlobal, asJson));
       return;
     }
 
     throw new Error(
-      `Unknown command "${cmd}". Available commands: status, profile, spacer, toggle, pov, anchor, reanchor`
+      `Unknown command "${cmd}". Available commands: status, scope, profile, spacer, toggle, pov, anchor, reanchor`
     );
   } catch (err) {
     console.error(`[RP Studio Error] ${err.message}`);

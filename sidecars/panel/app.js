@@ -27,30 +27,53 @@ function showToast(msg, isError = false) {
   }, 2600);
 }
 
-function resolveSidecarToken() {
-  const injected = window.__ANTIGRAVITY_SIDECAR_CONFIG__;
-  if (injected && typeof injected.token === 'string' && injected.token) {
-    return injected.token;
-  }
+function getRawSearch() {
   const rawSearch =
     typeof window.__ANTIGRAVITY_SIDECAR_SEARCH__ === 'string' &&
     window.__ANTIGRAVITY_SIDECAR_SEARCH__
       ? window.__ANTIGRAVITY_SIDECAR_SEARCH__
       : window.location.search || '';
-  const norm = rawSearch && !rawSearch.startsWith('?') ? `?${rawSearch}` : rawSearch;
-  return new URLSearchParams(norm).get('token') || '';
+  return rawSearch && !rawSearch.startsWith('?') ? `?${rawSearch}` : rawSearch;
+}
+
+function resolveSidecarToken() {
+  const injected = window.__ANTIGRAVITY_SIDECAR_CONFIG__;
+  if (injected && typeof injected.token === 'string' && injected.token) {
+    return injected.token;
+  }
+  return new URLSearchParams(getRawSearch()).get('token') || '';
+}
+
+function resolveConversationId() {
+  const injected = window.__ANTIGRAVITY_SIDECAR_CONFIG__;
+  if (
+    injected &&
+    typeof injected.conversationId === 'string' &&
+    injected.conversationId.trim()
+  ) {
+    return injected.conversationId.trim();
+  }
+  return (new URLSearchParams(getRawSearch()).get('conversationId') || '').trim();
 }
 
 const SIDECAR_TOKEN = resolveSidecarToken();
+const PANEL_CONV_ID = resolveConversationId();
 
 async function apiCall(url, method = 'GET', body = undefined) {
   const upper = String(method || 'GET').toUpperCase();
   if (upper !== 'GET') {
     mutationSeq += 1;
   }
+  let targetUrl = url;
+  if (upper === 'GET' && PANEL_CONV_ID && !/[?&]conversationId=/.test(targetUrl)) {
+    targetUrl += `${targetUrl.includes('?') ? '&' : '?'}conversationId=${encodeURIComponent(PANEL_CONV_ID)}`;
+  }
   const headers = { Accept: 'application/json' };
   if (SIDECAR_TOKEN) {
     headers['X-Sidecar-Token'] = SIDECAR_TOKEN;
+  }
+  if (PANEL_CONV_ID) {
+    headers['X-RP-Conv-Id'] = PANEL_CONV_ID;
   }
   const init = {
     method: upper,
@@ -58,9 +81,20 @@ async function apiCall(url, method = 'GET', body = undefined) {
   };
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
-    init.body = JSON.stringify(body);
+    const payload =
+      body &&
+      typeof body === 'object' &&
+      !Array.isArray(body) &&
+      PANEL_CONV_ID &&
+      body.conversationId === undefined
+        ? { ...body, conversationId: PANEL_CONV_ID }
+        : body;
+    init.body = JSON.stringify(payload);
+  } else if (upper === 'POST' && PANEL_CONV_ID) {
+    headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify({ conversationId: PANEL_CONV_ID });
   }
-  const res = await fetch(url, init);
+  const res = await fetch(targetUrl, init);
   const rawText = await res.text();
   let data = {};
   if (rawText) {
@@ -79,6 +113,11 @@ async function apiCall(url, method = 'GET', body = undefined) {
 function renderSnapshot(snap) {
   currentSnapshot = snap;
   const { state, preview, estimatedTokens, cdp, platform } = snap;
+  const scope = snap.scope || {
+    scopeMode: 'session',
+    conversationId: PANEL_CONV_ID,
+    hasPendingNewConv: false,
+  };
 
   el('modeDot').dataset.mode = state.profile;
   el('tokenBadge').textContent =
@@ -87,6 +126,23 @@ function renderSnapshot(snap) {
       : `~${estimatedTokens} Tokens`;
   el('reanchorSeq').textContent = `#${state.forceReanchorSeq}`;
   el('profileHint').textContent = PROFILE_HINTS[state.profile] || '';
+
+  // 作用域隔离状态渲染
+  const scopeTextEl = el('scopeStatusText');
+  if (scopeTextEl) {
+    if (scope.scopeMode === 'global') {
+      scopeTextEl.textContent = '全局共享 · 对所有对话窗口生效';
+    } else if (scope.conversationId) {
+      scopeTextEl.textContent = `独立隔离 · 仅本会话 (${scope.conversationId.slice(0, 8)})`;
+    } else if (scope.hasPendingNewConv) {
+      scopeTextEl.textContent = '新对话预置 · 下一条新建对话领用';
+    } else {
+      scopeTextEl.textContent = '独立隔离 · 其它对话保持 0 注入';
+    }
+  }
+  document.querySelectorAll('[data-scope]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.scope === scope.scopeMode);
+  });
 
   // 报错回滚提醒：开启剧情模式或插桩时展示
   el('rollbackAlert').hidden = state.profile === 'tech' && state.spacerMode === 0;
@@ -134,7 +190,7 @@ function renderSnapshot(snap) {
     badge.textContent = `已连接 :${cdp.port} (${cdp.connectedWindows} 窗)`;
     detail.textContent =
       cdp.connectedWindows > 0
-        ? `实时守护 ${cdp.connectedWindows} 个聊天视图，复制自动剥离 ${state.delimiter}`
+        ? `流式跨分片实时隐身守护中 (${cdp.connectedWindows} 视图)，复制自动剥离 ${state.delimiter}`
         : `已连接调试端口 :${cdp.port}，等待聊天视图加载`;
   } else if (cdp?.portStatus === 'paused') {
     badge.textContent = '已暂停';
@@ -151,7 +207,7 @@ function renderSnapshot(snap) {
   if (platform === 'win32') {
     shortcutBtn.hidden = false;
     shortcutBtn.textContent = shortcutEnabled
-      ? '撤销快捷方式调试参数'
+      ? '快捷方式已开 CDP (点击移除)'
       : '一键为快捷方式开启 CDP';
   } else {
     shortcutBtn.hidden = true;
@@ -159,7 +215,7 @@ function renderSnapshot(snap) {
 
   // 组装净文本预览
   const previewText =
-    preview.fullPreviewText || '（当前为 Tech + Spacer 0 默认态，不向模型注入任何额外内容）';
+    preview.fullPreviewText || '（当前会话为 Tech + Spacer 0 默认态，不向模型注入任何额外内容）';
   el('previewBox').textContent = previewText;
   const charCount = preview.fullPreviewText ? preview.fullPreviewText.length : 0;
   el('previewStats').textContent = `${charCount} chars · ~${estimatedTokens} tokens`;
@@ -230,9 +286,26 @@ async function refreshShortcutStatus() {
 }
 
 function bindEvents() {
+  document.querySelectorAll('[data-scope]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const scopeMode = btn.dataset.scope;
+      try {
+        const snap = await apiCall('/api/scope', 'POST', { scopeMode });
+        renderSnapshot(snap);
+        showToast(
+          scopeMode === 'session'
+            ? '已切为单会话独立隔离（不污染其它对话）'
+            : '已切为全局共享模式（对所有对话生效）'
+        );
+      } catch (err) {
+        showToast(err.message, true);
+      }
+    });
+  });
+
   document.querySelectorAll('[data-profile]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      void patchState({ profile: btn.dataset.profile }, `已切换至 ${btn.dataset.profile}`);
+      void patchState({ profile: btn.dataset.profile }, `当前会话已切换至 ${btn.dataset.profile}`);
     });
   });
 
@@ -293,7 +366,7 @@ function bindEvents() {
     try {
       const snap = await apiCall('/api/reanchor', 'POST');
       renderSnapshot(snap);
-      showToast(`已标记下一轮强制重锚 (#${snap.state.forceReanchorSeq})`);
+      showToast(`已标记本会话下一轮强制重锚 (#${snap.state.forceReanchorSeq})`);
     } catch (err) {
       showToast(err.message, true);
     }
@@ -326,7 +399,6 @@ function bindEvents() {
     }
   });
 
-  // Tabs
   document.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       const tab = btn.dataset.tab;
@@ -415,6 +487,18 @@ function bindEvents() {
   }
 }
 
+async function pollStateSafely() {
+  const seqBefore = mutationSeq;
+  try {
+    const snap = await apiCall('/api/state', 'GET');
+    if (mutationSeq === seqBefore) {
+      renderSnapshot(snap);
+    }
+  } catch {
+    // 忽略后台瞬时轮询波动
+  }
+}
+
 async function boot() {
   bindEvents();
   try {
@@ -424,18 +508,23 @@ async function boot() {
   } catch (err) {
     showToast(`初始化失败: ${err.message}`, true);
   }
-  setInterval(async () => {
-    if (document.hidden) return;
-    const seqBefore = mutationSeq;
-    try {
-      const snap = await apiCall('/api/state', 'GET');
-      // 若轮询在途期间用户发起了任何写操作，丢弃旧轮询结果防闪回
-      if (mutationSeq === seqBefore) {
-        renderSnapshot(snap);
-      }
-    } catch {
-      // 忽略后台瞬时轮询波动
+
+  let wasCollapsed = window.innerWidth === 0;
+  window.addEventListener('resize', () => {
+    if (wasCollapsed && window.innerWidth > 0) {
+      wasCollapsed = false;
+      void pollStateSafely();
+    } else if (window.innerWidth === 0) {
+      wasCollapsed = true;
     }
+  });
+
+  setInterval(() => {
+    if (document.hidden || window.innerWidth === 0) {
+      if (window.innerWidth === 0) wasCollapsed = true;
+      return;
+    }
+    void pollStateSafely();
   }, 4000);
 }
 

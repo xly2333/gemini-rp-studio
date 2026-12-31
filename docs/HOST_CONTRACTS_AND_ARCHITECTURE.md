@@ -87,7 +87,7 @@
 - **铁律解法**：
   1. `index.html` 头部引入宿主注入桥 `<script src="/preload.js"></script>`（挂载 `window.sidecar` 并接收宿主 `theme-change` 事件）；
   2. 业务脚本一律采用经典加载 `<script src="/app.js"></script>`（内部用 IIFE `(() => { 'use strict'; ... })()` 隔离作用域，绝不用 `type="module"`）；
-  3. `app.js` 初始化时从 `window.location.search` 提取 `token`，在每次 `fetch` 请求头中显式携带 `X-Sidecar-Token: token`；
+  3. `app.js` 初始化时从 `window.location.search` 提取 `token` 与 `conversationId`：每次 `fetch` 请求头显式携带 `X-Sidecar-Token: token`，且 **`GET` 请求必须把 `?conversationId=<uuid>` 拼在 URL 查询串上**（`sidecar_sdk` 的 `app.api(path, (data, req) => ..., 'GET')` 会将 URL 查询参数解析进第 1 个参数 `data.conversationId`）；
   4. 通过 CDP 远程热刷新已打开的 `plugin://` iframe 时，CDP `Page.reload` 对自定义协议无效，必须在主窗口找到对应 `<iframe>` 执行 `iframe.src = iframe.src` 触发真实重导航。
 
 ### 2. 主线程非阻塞与无缓存热更新
@@ -116,10 +116,10 @@
 3. **短连接幂等注入（不抢占 F12 DevTools）**：
    - 使用 Node.js v24 原生全局 `WebSocket` 连接目标 `webSocketDebuggerUrl`，发送单条 `Runtime.evaluate` 后立即关闭连接，零长连接残留，不影响用户随时打开开发者工具。
    - 若页面已挂载 `window.__rpStudioCleaner`，重复调用仅执行 O(1) 的 `.update(delimiter, enabled)`；当面板修改 `delimiter` 或开关 `cdpCleanerEnabled` 时立即触发一次主动热同步。
-4. **DOM 清洗、流式跨分片防闪烁与干净复制**：
-   - `isProtectedNode` 沿父链及 ShadowRoot `host` 向上检查，严格豁免 `PRE`、`CODE`、`TEXTAREA`、`INPUT`、`SCRIPT`、`STYLE`、`NOSCRIPT`、`TEMPLATE`、`isContentEditable` 与 `[data-rp-raw="true"]`；
-   - 普通聊天气泡文本节点按 `[ \t]*${escapedDelim}[ \t]*` 实时剥离分隔符；
-   - **跨分片防闪烁**：流式输出若某文本节点末尾恰好停在半个分隔符（如双字符 `@@` 的前半个 `@`），先尝试与紧邻下一个非保护兄弟文本节点首部的 `@` 跨节点拼接消除，若后续分片尚未到达则挂载 `WeakMap` 管理的 `120ms` 延迟复检，彻底消除流式输出残留单个 `@` 的问题；
+4. **DOM 清洗 v2、宿主流式 `Intl.Segmenter` 跨 `SPAN` 分片实时剥离与干净复制**：
+   - `isProtectedNode` 沿父链及 ShadowRoot `host` 向上检查，严格豁免 `PRE`、`CODE`、`KBD`、`SAMP`、`TEXTAREA`、`INPUT`、`SCRIPT`、`STYLE`、`NOSCRIPT`、`TEMPLATE`、`isContentEditable` 与 `[data-rp-raw="true"]`；
+   - **宿主流式 `Intl.Segmenter` 拆标点机理与跨节点连续流剥离**：Antigravity `2.43.1` 前端流式渲染中文段落时（`main.js` `W6b`/`Y6b`），会用 `new Intl.Segmenter(undefined, { granularity: "word" })` 将每个标点字符拆进独立 `<span>@</span><span>@</span>`，直至整段流式结束 `settled` 后才合并回单个 `#text` 节点。因此单文本节点正则会在流式期间完全漏检。`dom_cleaner.mjs`（`CLEANER_VERSION = 2`）在同一块级边界内收集连续非保护行内文本流（Inline Run）跨节点匹配剥离，且**只修改 `TextNode.nodeValue`、绝不删除任何 React 持有的 `<span>` 元素**（防止 React `settled` 卸载阶段触发 `removeChild` 崩溃）；
+   - **序列化闭包自包含铁律**：通过 `installDomCleanerInWindow.toString()` 序列化发往 CDP `Runtime.evaluate` 的函数**严禁引用函数体外的模块顶层常量**（否则在浏览器全局作用域会触发 `ReferenceError`），并由 `selftest.mjs` 的 `new Function` 纯净作用域门禁强制校验；
    - **干净复制拦截**：全局捕获阶段监听 `document.addEventListener('copy', ..., true)`，若焦点/选区不在受保护代码块或输入框内且选区文本含分隔符，自动清洗后写入 `clipboardData.setData('text/plain', ...)`。
 
 ---

@@ -1,7 +1,7 @@
 {
   "name": "gemini-rp-studio",
   "displayName": "RP Studio",
-  "version": "1.1.0",
+  "version": "1.2.1",
   "description": "Gemini 4 创作模式三态隔离、正向虚构定性与中文 0/1/2/3 档防断尾控制套件。",
   "logo": "assets/logo.svg",
   "suggestedPrompts": [

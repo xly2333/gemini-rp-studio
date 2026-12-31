@@ -1,6 +1,6 @@
 # Gemini RP Studio 交接与零上下文 AI 接手台账 (`HANDOFF.md`)
 
-> **最后更新**：2026-12-31 · **版本**：`v1.1.0`（已完成三卷 `Carbon + High` 全仓对抗审计加固，`14/14` 正反向自检与三端 `--strict` 校验全绿）。
+> **最后更新**：2026-12-31 · **版本**：`v1.2.1`（实装宿主流式 `Intl.Segmenter` 跨 `SPAN` 分片零延迟隐身 v2 + 默认单会话独立隔离防跨对话串台，`16/16` 正反向自检与三端 `--strict` 校验全绿）。
 > **接手首读顺序**：① 本文件 `HANDOFF.md` → ② [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) → ③ [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) → ④ [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md) · 调研基线见 [`docs/RESEARCH_GEMINI4_AND_COMMUNITY.md`](docs/RESEARCH_GEMINI4_AND_COMMUNITY.md) 与 [`docs/decisions-injection-radar.md`](docs/decisions-injection-radar.md)。
 
 ---
@@ -27,9 +27,10 @@
 | :--- | :--- | :--- |
 | `hooks.json` + `scripts/pre_invoke.mjs` | 模型调用前 `PreInvocation` 差量注入钩子 | 钩子超时 **`5s`**；仅 `invocationNum === 0` 执行；同会话 16 位 SHA-256 指纹未变 **`< 5ms`** 秒退 `{}` |
 | `scripts/core_state.mjs` | 跨进程 `PLUGIN_DATA` 对齐、词库拼装、原子写盘与排他锁 | `.lock` `O_EXCL` 排他锁（每次退避 `12ms` × 20 次，**`3s`** 陈旧死锁自动回收）；`renameSync` 5 次退避重试；会话指纹 LRU 上限 **`200`** 条；自动对冲徽章有效期 **`10min`** |
-| `scripts/ctl.mjs` + `skills/{rp,spacer}/` | `/rp`、`/spacer` 斜杠技能与终端统一 CLI 控制器 | 实时读写同一份 `PLUGIN_DATA/state.json`，支持 `--json` 输出 |
-| `sidecars/panel/main.mjs` | `sidecar_sdk` 右侧面板 HTTP/API 服务与跨站防护 | 拦截 `sec-fetch-site: cross-site` 与非 `plugin://`/非回环 `Origin`（`403`）；`GET /api/state` 首屏异步非阻塞；快捷方式 PowerShell 超时 **`8s`**（`windowsHide: true`） |
-| `sidecars/panel/cdp_cleaner.mjs` | 免改 `app.asar` 的本地 CDP 实时 `@@` 隐身与干净复制守护 | 每 **`3s`** 轮询 `DevToolsActivePort`；`/json/version` **`800ms`** 超时 + **`15s`** 失败负缓存；`/json/list` **`1s`** 超时；WS 执行 **`1.5s`** 超时；流式末尾半字符 **`120ms`** 延迟重检（单节点上限 **`3`** 次） |
+| `scripts/session_scope.mjs` | 单会话独立状态隔离（默认 `session`）与空白新对话页单次领用（`conv_states.json`） | 默认未配置对话恒为 `Tech` 0 注入；空白页预置 TTL **`30min`**（仅 `initialNumSteps <= 3` 新会话单次领用）；会话池 LRU **`200`** 条 |
+| `scripts/ctl.mjs` + `skills/{rp,spacer}/` | `/rp`、`/spacer` 斜杠技能与终端统一 CLI 控制器 | 自动读取宿主 `ANTIGRAVITY_CONVERSATION_ID` / `--conv <uuid>` / `--new-chat` / `--global` |
+| `sidecars/panel/main.mjs` | `sidecar_sdk` 右侧面板 HTTP/API 服务与跨站防护 | 拦截 `sec-fetch-site: cross-site`（`403`）；按 `X-RP-Conv-Id` / `Referer` / Body 路由单会话状态与雷达快照 |
+| `sidecars/panel/{dom_cleaner.mjs,cdp_cleaner.mjs}` | 免改 `app.asar` 的本地 CDP 流式跨 `SPAN` 实时 `@@` 隐身 v2 与干净复制 | 适配宿主 `Intl.Segmenter` 逐字 `<span>` 流式分片跨节点清洗（保留 React `<span>` 壳节点防卸载报错，自动热替换旧版 v1）；每 **`3s`** 轮询 + **`800ms`** 超时 + **`15s`** 负缓存 |
 | `sidecars/panel/radar_log_scanner.mjs` | 第一层雷达：`language_server.log` 与 CLI 日志只读字节尾扫 | 冷启动最多截取末尾 **`256 KB`**，单次最多读 **`512 KB`**，环形事件池 **`120`** 条，支持 `inode` 与截断轮转归零；当前步严格归属窗 **`[startedAt - 1s, completedAt + 3s]`** |
 | `sidecars/panel/radar_secret.mjs` | 可选免费 AI Studio Key `0600` 隔离存储与 `:countTokens` | 密钥存 `PLUGIN_DATA/radar_secret.json`（前端仅收 `***尾号`）；按 `dataDirHash + convId + stepIdx + textHash` 内存 LRU 缓存 **`64`** 条；外网请求 **`1.5s`** 超时回退本地估算 |
 | `sidecars/panel/radar_classifier.mjs` + `radar_engine.mjs` | 第二层雷达：五重干扰剔除步进差分与分级自动对冲调度 | 每 **`4s`** 单飞锁（`refreshInFlight`）扫描；宿主时间信封基线初始 **`34t`**（`[20..48]` 动态平滑）；`Tech` 态绝对豁免；单步去重池 **`512`** 条，会话跟踪池 **`200`** 条 |
@@ -49,6 +50,7 @@
 | `c423920` | `v1.1.0` 实装双层 `Injection Radar`（`language_server.log` 增量尾扫 + 账单步进差分 + 可选 Key `:countTokens` 校准 + `Tech` 豁免分级自动对冲）并完整归档 `BV1SUsh6TEoK` 与 628 条社区调研文档 |
 | `7dcf4a9` | 修复面板 CSS `[hidden]` 被 `.radar-mitigation-bar { display: flex }` 覆盖显示空边框的视觉缺陷 |
 | `cb11854` | 完成三卷 `Carbon + High` 全仓对抗审计加固：补齐 `.lock` 跨进程排他锁、Sidecar 跨站 `403` 防护、前端 `mutationSeq` 防轮询闪回、`__ANTIGRAVITY_SIDECAR_CONFIG__` 令牌提取、跨目录缓存隔离与日志 `inode` 轮转清理（`14/14` 自检全绿） |
+| `v1.2.1` | 根治两大实战痛点：① 新增 `dom_cleaner.mjs` v2 跨行内 `SPAN` 连续流剥离（自包含序列化闭包），解决宿主 `Intl.Segmenter` 流式逐字拆标点导致整段输出完才隐藏 `@@` 的延迟；② 新增 `session_scope.mjs` 默认开启单会话独立隔离（`conv_states.json` + 面板作用域开关 + `?conversationId=` 路由），开启 RP 仅对当前会话生效，绝不污染其它对话（`16/16` 自检全绿） |
 
 ---
 

@@ -2,10 +2,13 @@
  * 风控雷达运行时调度器 (Injection Radar Engine)：
  * 1. 通过活跃聊天窗同源只读拉取尾部裁剪后的 GeneratorMetadata 与 TrajectorySteps (<3KB)；
  * 2. 融合 RadarLogScanner 的时间窗门控 Sonar 事件与 radar_secret 的单步缓存 :countTokens；
- * 3. 调用 radar_classifier 执行诊断与非 Tech 模式的单步去重自动对冲。
+ * 3. 调用 radar_classifier 执行诊断，并按会话作用域执行非 Tech 模式的单步去重自动对冲（绝不跨窗串台）。
  */
 
-import { loadState, saveState } from '../../scripts/core_state.mjs';
+import {
+  loadEffectiveState,
+  saveEffectiveState,
+} from '../../scripts/session_scope.mjs';
 import {
   evaluateOverCdpWebSocket,
   fetchJsonWithTimeout,
@@ -24,6 +27,25 @@ export { analyzeTrajectoryTurn, computeMitigationPlan };
 const CHAT_URL_CONV_RE = /\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
 const MAX_MITIGATED_STEP_KEYS = 512;
 const MAX_SESSION_TRACKERS = 200;
+const MAX_CONV_SNAPSHOTS = 64;
+
+function buildIdleSnapshot(convId = '') {
+  return {
+    level: 'idle',
+    signal: 'booting',
+    label: '雷达就绪 · 等待本会话扫描',
+    detail: '',
+    conversationId: convId,
+    stepIdx: -1,
+    rollbackAdvised: false,
+    stickyRollbackAdvised: false,
+    mitigation: null,
+    tokenSource: 'local_only',
+    metrics: null,
+    backgroundMonitorCount: 0,
+    updatedAt: 0,
+  };
+}
 
 export function buildWindowTrajectoryProbeScript(cascadeId) {
   const safeId = String(cascadeId || '').trim();
@@ -145,32 +167,25 @@ export class RadarEngine {
     this.fetchFn = fetchFn;
     this.logScanner = new RadarLogScanner({ env });
     this.sessionTrackers = new Map();
+    this.snapshotsByConv = new Map();
     this.mitigatedStepKeys = new Set();
     this.refreshInFlight = null;
-    this.lastSnapshot = {
-      level: 'idle',
-      signal: 'booting',
-      label: '雷达就绪 · 等待扫描',
-      detail: '',
-      conversationId: '',
-      stepIdx: -1,
-      rollbackAdvised: false,
-      mitigation: null,
-      tokenSource: 'local_only',
-      metrics: null,
-      backgroundMonitorCount: 0,
-      updatedAt: 0,
-    };
+    this.lastSnapshot = buildIdleSnapshot('');
   }
 
-  getSnapshot() {
+  getSnapshot(convId = '') {
+    const cleanId = String(convId || '').trim();
+    if (cleanId && cleanId !== 'default') {
+      return this.snapshotsByConv.get(cleanId) || buildIdleSnapshot(cleanId);
+    }
     return this.lastSnapshot;
   }
 
-  async probeActiveWindowSample(fallbackConvId = '') {
+  async probeActiveWindowSample(targetConvId = '') {
+    const cleanTarget = String(targetConvId || '').trim();
     const portInfo = readActivePortInfo(this.env);
     if (!portInfo.found || !portInfo.port) {
-      return { ok: false, conversationId: fallbackConvId, error: 'cdp_offline' };
+      return { ok: false, conversationId: cleanTarget, error: 'cdp_offline' };
     }
     try {
       const list = await fetchJsonWithTimeout(
@@ -185,15 +200,21 @@ export class RadarEngine {
           CHAT_URL_CONV_RE.test(String(t.url || ''))
       );
       if (pages.length === 0) {
-        return { ok: false, conversationId: fallbackConvId, error: 'no_active_chat_tab' };
+        return { ok: false, conversationId: cleanTarget, error: 'no_active_chat_tab' };
       }
       let chosen = pages[0];
-      if (fallbackConvId) {
-        const matched = pages.find((p) => String(p.url).includes(fallbackConvId));
+      let convId = cleanTarget;
+      if (cleanTarget) {
+        const matched = pages.find((p) => String(p.url).includes(cleanTarget));
         if (matched) chosen = matched;
+      } else {
+        const m = CHAT_URL_CONV_RE.exec(String(chosen.url));
+        convId = m ? m[1] : '';
       }
-      const m = CHAT_URL_CONV_RE.exec(String(chosen.url));
-      const convId = m ? m[1] : fallbackConvId;
+      if (!convId) {
+        const m = CHAT_URL_CONV_RE.exec(String(chosen.url));
+        convId = m ? m[1] : '';
+      }
       const expr = buildWindowTrajectoryProbeScript(convId);
       const sample = await evaluateOverCdpWebSocket(
         chosen.webSocketDebuggerUrl,
@@ -205,7 +226,7 @@ export class RadarEngine {
     } catch (err) {
       return {
         ok: false,
-        conversationId: fallbackConvId,
+        conversationId: cleanTarget,
         error: err?.message || 'probe_failed',
       };
     }
@@ -287,7 +308,7 @@ export class RadarEngine {
       });
     }
 
-    const state = loadState(this.env);
+    const state = loadEffectiveState(convId, this.env);
     const plan = computeMitigationPlan(state, diagnosis);
     let mitigation = null;
 
@@ -320,10 +341,10 @@ export class RadarEngine {
           if (oldestKey !== undefined) this.mitigatedStepKeys.delete(oldestKey);
         }
         this.mitigatedStepKeys.add(dedupeKey);
-        const nextState = saveState((curr) => plan.applyPatch(curr), this.env);
+        const nextState = saveEffectiveState(convId, (curr) => plan.applyPatch(curr), this.env);
         if (typeof this.onMitigated === 'function') {
           try {
-            await this.onMitigated(nextState);
+            await this.onMitigated(nextState, convId);
           } catch {}
         }
         mitigation = {
@@ -350,7 +371,7 @@ export class RadarEngine {
         }
       : null;
 
-    this.lastSnapshot = {
+    const snapshot = {
       level: diagnosis.level,
       signal: diagnosis.signal,
       label: diagnosis.label,
@@ -371,15 +392,25 @@ export class RadarEngine {
       updatedAt: Date.now(),
     };
 
-    return this.lastSnapshot;
+    if (convId) {
+      if (this.snapshotsByConv.has(convId)) {
+        this.snapshotsByConv.delete(convId);
+      } else if (this.snapshotsByConv.size >= MAX_CONV_SNAPSHOTS) {
+        const oldest = this.snapshotsByConv.keys().next().value;
+        if (oldest !== undefined) this.snapshotsByConv.delete(oldest);
+      }
+      this.snapshotsByConv.set(convId, snapshot);
+    }
+    this.lastSnapshot = snapshot;
+    return snapshot;
   }
 
-  async refreshLive(fallbackConvId = '') {
+  async refreshLive(targetConvId = '') {
     if (this.refreshInFlight) {
       return this.refreshInFlight;
     }
     this.refreshInFlight = (async () => {
-      const sample = await this.probeActiveWindowSample(fallbackConvId);
+      const sample = await this.probeActiveWindowSample(targetConvId);
       return this.evaluateSample(sample);
     })().finally(() => {
       this.refreshInFlight = null;

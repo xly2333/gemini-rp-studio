@@ -35,6 +35,13 @@
             <h2 id="secProfile">工作流模式 (Profile)</h2>
             <span class="hint" id="profileHint">纯开发零打扰</span>
           </div>
+          <div class="scope-bar" id="scopeBar">
+            <span class="scope-status" id="scopeStatusText">独立隔离 · 仅本会话生效</span>
+            <div class="seg-grid seg-2 compact scope-seg" role="group" aria-label="配置生效范围">
+              <button type="button" class="seg-btn active" data-scope="session" title="仅当前对话注入 RP，其它写代码对话与新窗口保持 0 注入">仅本对话</button>
+              <button type="button" class="seg-btn" data-scope="global" title="所有对话窗口共享同一份 RP 档位">全局共享</button>
+            </div>
+          </div>
           <div class="seg-grid seg-3" role="group" aria-label="工作流模式">
             <button type="button" class="seg-btn" data-profile="tech">
               <span class="seg-name">Tech</span>
