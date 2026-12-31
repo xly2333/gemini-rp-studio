@@ -1,0 +1,5 @@
+<header_bar>
+scene banner -> begin each narrative turn with one compact plain text status line
+fields -> calendar date twenty four hour clock specific location weather ambient temperature in °C
+format -> bracketed single line header above narrative prose
+</header_bar>

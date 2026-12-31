@@ -1,0 +1,226 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-rp-studio-panel="true">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>RP Studio</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <span class="brand-dot" id="modeDot"></span>
+        <h1 class="brand-title">RP Studio</h1>
+        <span class="token-pill" id="tokenBadge">0 Tokens</span>
+      </div>
+      <button type="button" class="btn-ghost" id="btnReanchor" title="下一轮对话强制重新注入一次完整规则">
+        强制重锚 <span class="mono" id="reanchorSeq">#0</span>
+      </button>
+    </header>
+
+    <aside class="rollback-alert" id="rollbackAlert" hidden>
+      <div class="alert-head">报错回滚提醒</div>
+      <p class="alert-body">
+        若某轮回复触发外审截断或报错，请先在聊天窗口<strong>删除或回滚报错那一轮消息</strong>，再切至 <code>Spacer 2/1</code> 或开启「文学隐喻」重试，避免拒答记录留在上下文惯性中。
+      </p>
+    </aside>
+
+    <div class="workspace-grid">
+      <div class="grid-col col-core">
+        <section class="panel-block" aria-labelledby="secProfile">
+          <div class="block-head">
+            <h2 id="secProfile">工作流模式 (Profile)</h2>
+            <span class="hint" id="profileHint">纯开发零打扰</span>
+          </div>
+          <div class="seg-grid seg-3" role="group" aria-label="工作流模式">
+            <button type="button" class="seg-btn" data-profile="tech">
+              <span class="seg-name">Tech</span>
+              <span class="seg-sub">0 注入开发</span>
+            </button>
+            <button type="button" class="seg-btn" data-profile="rp_lite">
+              <span class="seg-name">RP Lite</span>
+              <span class="seg-sub">轻量镜头</span>
+            </button>
+            <button type="button" class="seg-btn" data-profile="rp_full">
+              <span class="seg-name">RP Full</span>
+              <span class="seg-sub">完整模拟</span>
+            </button>
+          </div>
+        </section>
+
+        <section class="panel-block" aria-labelledby="secSpacer">
+          <div class="block-head">
+            <h2 id="secSpacer">中文防断尾插桩 (Spacer)</h2>
+            <div class="delim-inline">
+              <label for="inputDelimiter">分隔符</label>
+              <input id="inputDelimiter" class="delim-input mono" type="text" maxlength="6" value="@@" spellcheck="false" autocomplete="off">
+              <button type="button" class="chip-btn mono" data-delim="@@">@@</button>
+              <button type="button" class="chip-btn mono" data-delim="%%">%%</button>
+            </div>
+          </div>
+          <div class="seg-grid seg-4" role="group" aria-label="中文防断尾档位">
+            <button type="button" class="seg-btn" data-spacer="0">
+              <span class="seg-name">0</span>
+              <span class="seg-sub">关闭</span>
+            </button>
+            <button type="button" class="seg-btn" data-spacer="1">
+              <span class="seg-name">1 档</span>
+              <span class="seg-sub">单字高压</span>
+            </button>
+            <button type="button" class="seg-btn" data-spacer="2">
+              <span class="seg-name">2 档</span>
+              <span class="seg-sub">双字主力</span>
+            </button>
+            <button type="button" class="seg-btn" data-spacer="3">
+              <span class="seg-name">3 档</span>
+              <span class="seg-sub">三字轻度</span>
+            </button>
+          </div>
+        </section>
+
+        <section class="panel-block" aria-labelledby="secSafety">
+          <div class="block-head">
+            <h2 id="secSafety">正向定性与软过审</h2>
+          </div>
+          <div class="switch-list">
+            <label class="switch-row highlight-row" for="swSoftMetaphor">
+              <span class="sw-meta">
+                <span class="sw-title">文学隐喻 / 成年锚定 (softMetaphor)</span>
+                <span class="sw-desc">全体角色锚定 20+ 成年，高敏描写转体感与张力（Lite/Full 均生效）</span>
+              </span>
+              <input id="swSoftMetaphor" type="checkbox" role="switch" switch data-module="softMetaphor">
+            </label>
+            <label class="switch-row" for="swInlineBadge">
+              <span class="sw-meta">
+                <span class="sw-title">注入状态单行提示条</span>
+                <span class="sw-desc">在对话轨迹以 user_markdown 显示当前生效档位</span>
+              </span>
+              <input id="swInlineBadge" type="checkbox" role="switch" switch>
+            </label>
+          </div>
+          <div class="sub-field">
+            <span class="sub-label">尾部正向声明位置 (anchorRole)</span>
+            <div class="seg-grid seg-3 compact" role="group" aria-label="尾部正向声明位置">
+              <button type="button" class="seg-btn" data-anchor="system">System 尾部</button>
+              <button type="button" class="seg-btn" data-anchor="user">User 尾消息</button>
+              <button type="button" class="seg-btn" data-anchor="off">Off 关闭</button>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="grid-col col-sim">
+        <section class="panel-block" id="fullModulesBlock" aria-labelledby="secModules">
+          <div class="block-head">
+            <h2 id="secModules">RP Full 模拟子模块</h2>
+            <span class="hint" id="fullModulesHint">仅 RP Full 激活</span>
+          </div>
+          <div class="sub-field">
+            <span class="sub-label">叙事镜头视角 (POV)</span>
+            <div class="seg-grid seg-4 compact" role="group" aria-label="叙事镜头视角">
+              <button type="button" class="seg-btn" data-pov="hybrid">Hybrid</button>
+              <button type="button" class="seg-btn" data-pov="3rd">3rd 旁观</button>
+              <button type="button" class="seg-btn" data-pov="2nd">2nd 你</button>
+              <button type="button" class="seg-btn" data-pov="1st">1st 剧中</button>
+            </div>
+          </div>
+          <div class="switch-list">
+            <label class="switch-row" for="swPacing">
+              <span class="sw-meta">
+                <span class="sw-title">单节拍推进与防抢戏</span>
+                <span class="sw-desc">停在玩家决策点，禁止代写主角言行与复读</span>
+              </span>
+              <input id="swPacing" type="checkbox" role="switch" switch data-module="pacingAutonomy">
+            </label>
+            <label class="switch-row" for="swOmni">
+              <span class="sw-meta">
+                <span class="sw-title">反全知与物理边界</span>
+                <span class="sw-desc">120 度视野、隔墙消音与物理线索推理</span>
+              </span>
+              <input id="swOmni" type="checkbox" role="switch" switch data-module="omniPhysics">
+            </label>
+            <label class="switch-row" for="swProse">
+              <span class="sw-meta">
+                <span class="sw-title">五感写实与 3 轮去重</span>
+                <span class="sw-desc">连续三轮轮换动词与感官细节，去排比套话</span>
+              </span>
+              <input id="swProse" type="checkbox" role="switch" switch data-module="proseDedup">
+            </label>
+            <label class="switch-row" for="swHeader">
+              <span class="sw-meta">
+                <span class="sw-title">时间地点天气栏 (°C)</span>
+                <span class="sw-desc">每轮开头输出单行日期、24h 时间、地点与摄氏气温</span>
+              </span>
+              <input id="swHeader" type="checkbox" role="switch" switch data-module="headerBar">
+            </label>
+            <label class="switch-row" for="swCot">
+              <span class="sw-meta">
+                <span class="sw-title">极简标签回溯 CoT (&lt;50t)</span>
+                <span class="sw-desc">限制思考预算防高思考模型自我惊醒</span>
+              </span>
+              <input id="swCot" type="checkbox" role="switch" switch data-module="preflightCot">
+            </label>
+          </div>
+        </section>
+
+        <section class="panel-block" aria-labelledby="secCdp">
+          <div class="block-head">
+            <h2 id="secCdp">桌面端实时隐身 + 干净复制 (CDP)</h2>
+            <span class="cdp-badge" id="cdpStatusBadge">检测中</span>
+          </div>
+          <div class="switch-list">
+            <label class="switch-row" for="swCdpCleaner">
+              <span class="sw-meta">
+                <span class="sw-title">自动隐藏聊天气泡分隔符</span>
+                <span class="sw-desc" id="cdpDetailText">跳过代码块与输入框，复制自动洗净分隔符</span>
+              </span>
+              <input id="swCdpCleaner" type="checkbox" role="switch" switch>
+            </label>
+          </div>
+          <div class="cdp-actions" id="cdpActionsRow">
+            <button type="button" class="btn-secondary" id="btnCdpSync">立即重连扫描</button>
+            <button type="button" class="btn-secondary" id="btnCdpShortcut" hidden>快捷方式开启调试端口</button>
+          </div>
+        </section>
+      </div>
+
+      <div class="grid-col col-workbench">
+        <section class="panel-block workbench-card" aria-label="提示词预览与词库微调">
+          <div class="tab-bar" role="tablist">
+            <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="preview">实时组装预览</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="prompts">在线词库微调</button>
+          </div>
+
+          <div id="tabPanePreview" class="tab-pane">
+            <div class="preview-toolbar">
+              <span class="hint mono" id="previewStats">0 chars · 0 tokens</span>
+              <button type="button" class="btn-ghost" id="btnCopyPreview">复制全文</button>
+            </div>
+            <pre class="preview-box mono" id="previewBox" data-rp-raw="true"></pre>
+          </div>
+
+          <div id="tabPanePrompts" class="tab-pane" hidden>
+            <div class="prompt-toolbar">
+              <select id="selectPromptFile" class="prompt-select mono" aria-label="选择词库文件"></select>
+              <button type="button" class="btn-ghost" id="btnResetOnePrompt" title="恢复当前文件默认词库">恢复默认</button>
+            </div>
+            <textarea id="textareaPrompt" class="prompt-editor mono" rows="10" spellcheck="false"></textarea>
+            <div class="prompt-footer">
+              <span class="hint" id="promptStatusHint">纯英文电报流：禁 / 与 + 单词粘连</span>
+              <div class="prompt-btns">
+                <button type="button" class="btn-ghost" id="btnResetAllPrompts">全部重置</button>
+                <button type="button" class="btn-primary" id="btnSavePrompt">保存词库</button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <footer class="foot-toast" id="toastMsg" aria-live="polite"></footer>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+{
+  "name": "gemini-rp-studio",
+  "displayName": "RP Studio",
+  "version": "1.0.0",
+  "description": "Gemini 4 创作模式三态隔离、正向虚构定性与中文 0/1/2/3 档防断尾控制套件。",
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "/rp lite 切换到轻量剧情模拟模式",
+    "/spacer 2 开启中文两字一插防断尾模式",
+    "/rp status 查看当前 RP Studio 模式与估算 Token"
+  ]
+}

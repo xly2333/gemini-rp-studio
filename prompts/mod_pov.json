@@ -1,0 +1,6 @@
+{
+  "hybrid": "<pov>\ncamera -> third person external lens tracking npc actions paired with second person you addressing user protagonist\n</pov>",
+  "3rd": "<pov>\ncamera -> strict third person external cinema lens referring to all characters by name or third person pronoun\n</pov>",
+  "2nd": "<pov>\ncamera -> immersive second person you focal lens grounded in external observable scene physics\n</pov>",
+  "1st": "<pov>\ncamera -> fictional viewpoint narrator recounting witnessed scene events from within story world frame\n</pov>"
+}

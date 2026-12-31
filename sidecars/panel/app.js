@@ -1,0 +1,389 @@
+const PROFILE_HINTS = {
+  tech: '0 注入 · 纯客观工程模式',
+  rp_lite: '核心镜头 + 护盾 (~150t)',
+  rp_full: '全模拟栈 + 子模块叠加',
+};
+
+let currentSnapshot = null;
+let promptsCatalog = {};
+let promptFiles = [];
+let shortcutEnabled = false;
+let toastTimer = null;
+
+const el = (id) => document.getElementById(id);
+
+function showToast(msg, isError = false) {
+  const box = el('toastMsg');
+  if (!box) return;
+  box.textContent = msg;
+  box.style.color = isError ? '#ef4444' : '';
+  if (toastTimer) clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    box.textContent = '';
+  }, 2600);
+}
+
+async function apiCall(url, method = 'GET', body = undefined) {
+  const init = {
+    method,
+    headers: { Accept: 'application/json' },
+  };
+  if (body !== undefined) {
+    init.headers['Content-Type'] = 'application/json';
+    init.body = JSON.stringify(body);
+  }
+  const res = await fetch(url, init);
+  const data = await res.json();
+  if (!res.ok || data.ok === false) {
+    throw new Error(data.error || `请求失败 (${res.status})`);
+  }
+  return data;
+}
+
+function renderSnapshot(snap) {
+  currentSnapshot = snap;
+  const { state, preview, estimatedTokens, cdp, platform } = snap;
+
+  el('modeDot').dataset.mode = state.profile;
+  el('tokenBadge').textContent =
+    state.profile === 'tech' && state.spacerMode === 0
+      ? '0 Tokens · 零打扰'
+      : `~${estimatedTokens} Tokens`;
+  el('reanchorSeq').textContent = `#${state.forceReanchorSeq}`;
+  el('profileHint').textContent = PROFILE_HINTS[state.profile] || '';
+
+  // 报错回滚提醒：开启剧情模式或插桩时展示
+  el('rollbackAlert').hidden = state.profile === 'tech' && state.spacerMode === 0;
+
+  document.querySelectorAll('[data-profile]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.profile === state.profile);
+  });
+
+  document.querySelectorAll('[data-spacer]').forEach((btn) => {
+    btn.classList.toggle('active', Number(btn.dataset.spacer) === state.spacerMode);
+  });
+
+  const delimInput = el('inputDelimiter');
+  if (document.activeElement !== delimInput) {
+    delimInput.value = state.delimiter;
+  }
+
+  document.querySelectorAll('[data-anchor]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.anchor === state.anchorRole);
+  });
+
+  document.querySelectorAll('[data-pov]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.pov === state.pov);
+  });
+
+  el('swInlineBadge').checked = Boolean(state.showInlineBadge);
+  el('swCdpCleaner').checked = Boolean(state.cdpCleanerEnabled);
+
+  document.querySelectorAll('input[data-module]').forEach((input) => {
+    const key = input.dataset.module;
+    input.checked = Boolean(state.modules?.[key]);
+  });
+
+  const isFull = state.profile === 'rp_full';
+  el('fullModulesBlock').classList.toggle('dimmed', !isFull);
+  el('fullModulesHint').textContent = isFull
+    ? `已启用 ${preview.activeModules.length} 项`
+    : '预配置（切至 RP Full 生效）';
+
+  // CDP 状态展示
+  const badge = el('cdpStatusBadge');
+  const detail = el('cdpDetailText');
+  badge.dataset.status = cdp?.portStatus || 'idle';
+  if (cdp?.portStatus === 'active') {
+    badge.textContent = `已连接 :${cdp.port} (${cdp.connectedWindows} 窗)`;
+    detail.textContent =
+      cdp.connectedWindows > 0
+        ? `实时守护 ${cdp.connectedWindows} 个聊天视图，复制自动剥离 ${state.delimiter}`
+        : `已连接调试端口 :${cdp.port}，等待聊天视图加载`;
+  } else if (cdp?.portStatus === 'paused') {
+    badge.textContent = '已暂停';
+    detail.textContent = `调试端口 :${cdp.port} 在线，隐身清洗已手动关闭`;
+  } else if (cdp?.portStatus === 'missing_port_file') {
+    badge.textContent = '未开启调试端口';
+    detail.textContent = '未找到 DevToolsActivePort，可点击下方按钮配置快捷方式后重启客户端';
+  } else {
+    badge.textContent = '未连接';
+    detail.textContent = cdp?.lastError || '端口未响应（将自动后台重试）';
+  }
+
+  const shortcutBtn = el('btnCdpShortcut');
+  if (platform === 'win32') {
+    shortcutBtn.hidden = false;
+    shortcutBtn.textContent = shortcutEnabled
+      ? '撤销快捷方式调试参数'
+      : '一键为快捷方式开启 CDP';
+  } else {
+    shortcutBtn.hidden = true;
+  }
+
+  // 组装净文本预览
+  const previewText =
+    preview.fullPreviewText || '（当前为 Tech + Spacer 0 默认态，不向模型注入任何额外内容）';
+  el('previewBox').textContent = previewText;
+  const charCount = preview.fullPreviewText ? preview.fullPreviewText.length : 0;
+  el('previewStats').textContent = `${charCount} chars · ~${estimatedTokens} tokens`;
+}
+
+async function patchState(patch, toastText = '配置已保存') {
+  try {
+    const snap = await apiCall('/api/state', 'POST', patch);
+    renderSnapshot(snap);
+    if (toastText) showToast(toastText);
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+async function loadPromptsCatalog() {
+  try {
+    const data = await apiCall('/api/prompts', 'GET');
+    promptFiles = data.files || [];
+    promptsCatalog = data.prompts || {};
+    renderPromptSelector();
+  } catch (err) {
+    showToast(err.message, true);
+  }
+}
+
+function renderPromptSelector(keepSelection = true) {
+  const sel = el('selectPromptFile');
+  const prevVal = keepSelection ? sel.value : '';
+  sel.innerHTML = '';
+  for (const name of promptFiles) {
+    const opt = document.createElement('option');
+    opt.value = name;
+    const isCustom = promptsCatalog[name]?.customized;
+    opt.textContent = isCustom ? `* ${name} (已微调)` : name;
+    sel.appendChild(opt);
+  }
+  if (prevVal && promptFiles.includes(prevVal)) {
+    sel.value = prevVal;
+  } else if (promptFiles.length > 0) {
+    sel.value = promptFiles[0];
+  }
+  syncPromptEditor();
+}
+
+function syncPromptEditor() {
+  const name = el('selectPromptFile').value;
+  const item = promptsCatalog[name];
+  el('textareaPrompt').value = item ? item.content : '';
+  el('promptStatusHint').textContent = item?.customized
+    ? '当前使用自定义覆盖版本（存于 PLUGIN_DATA）'
+    : '当前为出厂基准词库';
+}
+
+async function refreshShortcutStatus() {
+  try {
+    const data = await apiCall('/api/cdp-shortcut', 'POST', { mode: 'status' });
+    const list = data.result?.shortcuts || [];
+    shortcutEnabled = list.length > 0 && list.every((s) => s.enabled);
+    if (currentSnapshot) renderSnapshot(currentSnapshot);
+  } catch {
+    // 非 Windows 或无快捷方式时忽略
+  }
+}
+
+function bindEvents() {
+  document.querySelectorAll('[data-profile]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      void patchState({ profile: btn.dataset.profile }, `已切换至 ${btn.dataset.profile}`);
+    });
+  });
+
+  document.querySelectorAll('[data-spacer]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const level = Number(btn.dataset.spacer);
+      void patchState({ spacerMode: level }, `插桩档位已设为 ${level} 档`);
+    });
+  });
+
+  document.querySelectorAll('[data-delim]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      el('inputDelimiter').value = btn.dataset.delim;
+      void patchState({ delimiter: btn.dataset.delim }, `分隔符已设为 ${btn.dataset.delim}`);
+    });
+  });
+
+  el('inputDelimiter').addEventListener('change', (ev) => {
+    const val = ev.target.value.trim();
+    if (!val) {
+      ev.target.value = currentSnapshot?.state?.delimiter || '@@';
+      return;
+    }
+    void patchState({ delimiter: val }, `分隔符已更新为 ${val}`);
+  });
+
+  document.querySelectorAll('[data-anchor]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      void patchState({ anchorRole: btn.dataset.anchor }, `尾锚位置: ${btn.dataset.anchor}`);
+    });
+  });
+
+  document.querySelectorAll('[data-pov]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      void patchState({ pov: btn.dataset.pov }, `叙事视角: ${btn.dataset.pov}`);
+    });
+  });
+
+  el('swInlineBadge').addEventListener('change', (ev) => {
+    void patchState({ showInlineBadge: ev.target.checked });
+  });
+
+  el('swCdpCleaner').addEventListener('change', (ev) => {
+    void patchState(
+      { cdpCleanerEnabled: ev.target.checked },
+      ev.target.checked ? 'CDP 隐身已启用' : 'CDP 隐身已暂停'
+    );
+  });
+
+  document.querySelectorAll('input[data-module]').forEach((input) => {
+    input.addEventListener('change', () => {
+      const key = input.dataset.module;
+      void patchState({ modules: { [key]: input.checked } });
+    });
+  });
+
+  el('btnReanchor').addEventListener('click', async () => {
+    try {
+      const snap = await apiCall('/api/reanchor', 'POST');
+      renderSnapshot(snap);
+      showToast(`已标记下一轮强制重锚 (#${snap.state.forceReanchorSeq})`);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  el('btnCdpSync').addEventListener('click', async () => {
+    try {
+      const snap = await apiCall('/api/cdp-sync', 'POST');
+      renderSnapshot(snap);
+      showToast(`CDP 同步完成 (${snap.cdp.connectedWindows} 个聊天视图)`);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  el('btnCdpShortcut').addEventListener('click', async () => {
+    try {
+      const mode = shortcutEnabled ? 'undo' : 'enable';
+      const res = await apiCall('/api/cdp-shortcut', 'POST', { mode });
+      const list = res.result?.shortcuts || [];
+      shortcutEnabled = list.length > 0 && list.every((s) => s.enabled);
+      if (currentSnapshot) renderSnapshot(currentSnapshot);
+      showToast(
+        mode === 'enable'
+          ? `已更新 ${list.length} 个快捷方式（下次启动自动开启 CDP）`
+          : '已移除快捷方式调试参数'
+      );
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  // Tabs
+  document.querySelectorAll('.tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.tab;
+      document.querySelectorAll('.tab-btn').forEach((b) => {
+        const active = b.dataset.tab === tab;
+        b.classList.toggle('active', active);
+        b.setAttribute('aria-selected', String(active));
+      });
+      el('tabPanePreview').hidden = tab !== 'preview';
+      el('tabPanePrompts').hidden = tab !== 'prompts';
+      if (tab === 'prompts' && promptFiles.length === 0) {
+        void loadPromptsCatalog();
+      }
+    });
+  });
+
+  el('btnCopyPreview').addEventListener('click', async () => {
+    const text = currentSnapshot?.preview?.fullPreviewText || '';
+    if (!text) {
+      showToast('当前为 0 注入态，无可复制提示词');
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(text);
+      showToast('已复制完整组装提示词');
+    } catch {
+      showToast('剪贴板写入失败', true);
+    }
+  });
+
+  el('selectPromptFile').addEventListener('change', syncPromptEditor);
+
+  el('btnSavePrompt').addEventListener('click', async () => {
+    const filename = el('selectPromptFile').value;
+    const content = el('textareaPrompt').value;
+    try {
+      const res = await apiCall('/api/prompts', 'POST', {
+        action: 'save',
+        filename,
+        content,
+      });
+      promptsCatalog = res.prompts || {};
+      renderPromptSelector(true);
+      if (res.snapshot) renderSnapshot(res.snapshot);
+      showToast(`已保存 ${filename}`);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  el('btnResetOnePrompt').addEventListener('click', async () => {
+    const filename = el('selectPromptFile').value;
+    try {
+      const res = await apiCall('/api/prompts', 'POST', {
+        action: 'reset',
+        filename,
+      });
+      promptsCatalog = res.prompts || {};
+      renderPromptSelector(true);
+      if (res.snapshot) renderSnapshot(res.snapshot);
+      showToast(`已恢复 ${filename} 默认内容`);
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+
+  el('btnResetAllPrompts').addEventListener('click', async () => {
+    try {
+      const res = await apiCall('/api/prompts', 'POST', { action: 'reset', filename: '' });
+      promptsCatalog = res.prompts || {};
+      renderPromptSelector(true);
+      if (res.snapshot) renderSnapshot(res.snapshot);
+      showToast('全部词库已恢复出厂默认');
+    } catch (err) {
+      showToast(err.message, true);
+    }
+  });
+}
+
+async function boot() {
+  bindEvents();
+  try {
+    const snap = await apiCall('/api/state', 'GET');
+    renderSnapshot(snap);
+    void refreshShortcutStatus();
+  } catch (err) {
+    showToast(`初始化失败: ${err.message}`, true);
+  }
+  setInterval(async () => {
+    if (document.hidden) return;
+    try {
+      const snap = await apiCall('/api/state', 'GET');
+      renderSnapshot(snap);
+    } catch {
+      // 忽略后台瞬时轮询波动
+    }
+  }, 4000);
+}
+
+void boot();

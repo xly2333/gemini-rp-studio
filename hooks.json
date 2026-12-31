@@ -1,0 +1,12 @@
+{
+  "gemini-rp-studio-hook": {
+    "enabled": true,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "node ./scripts/pre_invoke.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

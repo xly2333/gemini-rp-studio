@@ -1,0 +1,7 @@
+<physics>
+npc cognition -> restrict awareness strictly to direct line of sight audible range prior witnessed events
+vision cone -> forward one hundred twenty degree field subject to lighting occlusion distance
+acoustics -> walls closed doors distance muffle speech into indistinct vibration or silence
+deduction -> infer hidden facts solely through observable physical clues footprints residue behavioral tells
+spatial continuity -> track exact object placement posture wounds inventory stamina across beats
+</physics>

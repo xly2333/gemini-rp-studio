@@ -1,0 +1,6 @@
+<pacing>
+turn scope -> advance exactly one immediate dramatic beat then yield floor to user
+player boundary -> stop scene right at user decision threshold leaving protagonist speech thoughts choices open for user input
+momentum -> open directly with fresh world reaction concrete npc movement new dialogue advancing scene forward
+echo control -> treat user input as established event respond solely with immediate consequence
+</pacing>
