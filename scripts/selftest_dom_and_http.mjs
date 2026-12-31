@@ -19,6 +19,10 @@ import {
   installDomCleanerInWindow,
   installDomDecoratorInWindow,
 } from '../sidecars/panel/cdp_cleaner.mjs';
+import {
+  buildAgentNavigationScript,
+  isMainDesktopWindowTarget,
+} from '../sidecars/panel/cdp_agent_launcher.mjs';
 
 import {
   isTrustedSidecarRequest,
@@ -27,8 +31,8 @@ import {
 } from '../sidecars/panel/http_security.mjs';
 
 let passed = 0;
-function check(title, fn) {
-  fn();
+async function check(title, fn) {
+  await fn();
   passed += 1;
   console.log(`  [PASS] ${title}`);
 }
@@ -185,10 +189,48 @@ function createMiniDom({ isSelfPanel = false } = {}) {
   };
 }
 
-function main() {
+function createMockNavWindow(initialUrl, { chipText = '' } = {}) {
+  const calls = [];
+  const loc = {
+    href: initialUrl,
+    pathname: new URL(initialUrl).pathname,
+    search: new URL(initialUrl).search,
+  };
+  const syncUrl = (url) => {
+    const resolved = new URL(url, loc.href);
+    loc.href = resolved.href;
+    loc.pathname = resolved.pathname;
+    loc.search = resolved.search;
+  };
+  const win = {
+    location: loc,
+    history: {
+      state: { idx: 1 },
+      replaceState(_state, _title, url) {
+        calls.push({ op: 'replaceState', url: String(url) });
+        syncUrl(url);
+      },
+      pushState(_state, _title, url) {
+        calls.push({ op: 'pushState', url: String(url) });
+        syncUrl(url);
+      },
+    },
+    document: {
+      querySelector(sel) {
+        if (sel === '[data-testid="selected-agent-chip"]' && chipText) {
+          return { textContent: chipText };
+        }
+        return null;
+      },
+    },
+  };
+  return { win, calls };
+}
+
+async function main() {
   console.log('=== DOM 隐身 v3 · HTTP 鉴权容错 · 词库语法门禁自检 ===');
 
-  check('1. DOM 清洗器 v3: 普通段落剥离、代码块/输入框豁免、跨块不误桥接与旧版热替换', () => {
+  await check('1. DOM 清洗器 v3: 普通段落剥离、代码块/输入框豁免、跨块不误桥接与旧版热替换', () => {
     const selfDom = createMiniDom({ isSelfPanel: true });
     assert.equal(installDomCleanerInWindow(selfDom.win, '@@', true).skipped, 'self_panel');
 
@@ -224,7 +266,7 @@ function main() {
     assert.equal(win.__rpStudioCleaner.cleanCopyPayload('风@@吹%%过', p), '风吹过');
   });
 
-  check('2. DOM 清洗器 v3: 宿主 Intl.Segmenter 跨 SPAN 流式吐字实时隐藏 + 纯净闭包序列化门禁', () => {
+  await check('2. DOM 清洗器 v3: 宿主 Intl.Segmenter 跨 SPAN 流式吐字实时隐藏 + 纯净闭包序列化门禁', () => {
     const { MiniNode, win, body } = createMiniDom({ isSelfPanel: false });
     installDomCleanerInWindow(win, '@@', true);
 
@@ -268,7 +310,7 @@ function main() {
     assert.equal(pIso.textContent, '雾散开');
   });
 
-  check('3. DOM 清洗器 v3: onCopy 混排富文本同时保留 HTML 标签与行内 CODE 中的 @@', () => {
+  await check('3. DOM 清洗器 v3: onCopy 混排富文本同时保留 HTML 标签与行内 CODE 中的 @@', () => {
     const { MiniNode, win, body, listeners, setSelectionProvider } = createMiniDom();
     installDomCleanerInWindow(win, '@@', true);
 
@@ -308,7 +350,7 @@ function main() {
     assert.equal(clip.get('text/html'), '<strong>夜色</strong><code>x@@y</code>');
   });
 
-  check('4. Sidecar HTTP 安全与容错: parseBody 兼容查询串/损坏 JSON/超限拦截 + 跨站 403 门禁', () => {
+  await check('4. Sidecar HTTP 安全与容错: parseBody 兼容查询串/损坏 JSON/超限拦截 + 跨站 403 门禁', () => {
     assert.deepEqual(parseBody('conversationId=conv-123&x=1'), {
       conversationId: 'conv-123',
       x: '1',
@@ -343,7 +385,7 @@ function main() {
     );
   });
 
-  check('5. 词库语法门禁: 16KB 体积硬拦截、越狱词与 /+ 粘连告警及 Token 差值计算', () => {
+  await check('5. 词库语法门禁: 16KB 体积硬拦截、越狱词与 /+ 粘连告警及 Token 差值计算', () => {
     const cleanCheck = validatePromptSyntax(
       'dm_core.txt',
       '<dm>\nlens -> external objective camera\n</dm>',
@@ -374,7 +416,7 @@ function main() {
     }
   });
 
-  check('6. DOM 卡片装饰器 v1: 零节点增删打标 header/thought、代码块豁免、流式补齐、热卸载与纯净闭包序列化', () => {
+  await check('6. DOM 卡片装饰器 v1: 零节点增删打标 header/thought、代码块豁免、流式补齐、热卸载与纯净闭包序列化', () => {
     const selfDom = createMiniDom({ isSelfPanel: true });
     assert.equal(installDomDecoratorInWindow(selfDom.win, true).skipped, 'self_panel');
 
@@ -427,7 +469,87 @@ function main() {
     assert.equal(pIso.getAttribute('data-rp-card'), 'header');
   });
 
+  await check('7. CDP 主代理新对话导航器: pushState 无刷新跳转、全查询参数保留、重复点击重置与纯净闭包校验', async () => {
+    assert.equal(
+      isMainDesktopWindowTarget({
+        type: 'page',
+        url: 'http://127.0.0.1:54631/c/conv-1',
+        title: 'Antigravity',
+        webSocketDebuggerUrl: 'ws://127.0.0.1:54631/devtools/page/1',
+      }),
+      true
+    );
+    assert.equal(
+      isMainDesktopWindowTarget({
+        type: 'page',
+        url: 'plugin://gemini-rp-studio--panel-50000/',
+        title: 'RP Studio',
+        webSocketDebuggerUrl: 'ws://127.0.0.1:54631/devtools/page/2',
+      }),
+      false
+    );
+    assert.equal(
+      isMainDesktopWindowTarget({
+        type: 'page',
+        url: 'devtools://devtools/bundled/inspector.html',
+        title: 'DevTools',
+        webSocketDebuggerUrl: 'ws://127.0.0.1:54631/devtools/page/3',
+      }),
+      false
+    );
+    assert.equal(
+      isMainDesktopWindowTarget({
+        type: 'page',
+        url: 'http://127.0.0.1:54631/panel',
+        title: 'RP Studio',
+        webSocketDebuggerUrl: 'ws://127.0.0.1:54631/devtools/page/4',
+      }),
+      false
+    );
+
+    const mock1 = createMockNavWindow('http://127.0.0.1:54631/c/conv-1?project=demo&tab=chat&extra=1', {
+      chipText: 'rp-pure',
+    });
+    const nav1 = await new Function('globalThis', `return ${buildAgentNavigationScript('rp-pure')}`)(
+      mock1.win
+    );
+    assert.equal(nav1.ok, true);
+    assert.equal(nav1.activeChip, 'rp-pure');
+    assert.equal(mock1.calls.length, 1);
+    assert.equal(mock1.calls[0].op, 'pushState');
+    assert.equal(mock1.calls[0].url, '/?project=demo&tab=chat&extra=1&customSubagent=rp-pure');
+
+    const mock2 = createMockNavWindow('http://127.0.0.1:54631/?project=demo&customSubagent=rp-pure', {
+      chipText: 'rp-pure',
+    });
+    const nav2 = await new Function('globalThis', `return ${buildAgentNavigationScript('rp-pure')}`)(
+      mock2.win
+    );
+    assert.equal(nav2.ok, true);
+    assert.equal(mock2.calls.length, 2);
+    assert.equal(mock2.calls[0].op, 'replaceState');
+    assert.equal(mock2.calls[0].url, '/?project=demo');
+    assert.equal(mock2.calls[1].op, 'pushState');
+    assert.equal(mock2.calls[1].url, '/?project=demo&customSubagent=rp-pure');
+
+    const mock3 = createMockNavWindow('http://127.0.0.1:54631/?project=demo&customSubagent=rp-pure', {
+      chipText: '',
+    });
+    const nav3 = await new Function('globalThis', `return ${buildAgentNavigationScript('main')}`)(
+      mock3.win
+    );
+    assert.equal(nav3.ok, true);
+    assert.equal(
+      mock3.calls.some((c) => c.op === 'pushState' && c.url === '/?project=demo&customSubagent=main'),
+      true
+    );
+    assert.equal(mock3.calls.at(-1).op, 'replaceState');
+    assert.equal(mock3.calls.at(-1).url, '/?project=demo');
+
+    assert.throws(() => buildAgentNavigationScript('invalid'), /无效的主代理名称/);
+  });
+
   console.log(`\nDOM & HTTP SELFTEST PASSED: ${passed}/${passed} suites green.`);
 }
 
-main();
+await main();

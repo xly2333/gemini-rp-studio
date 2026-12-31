@@ -17,12 +17,14 @@ const el = (id) => document.getElementById(id);
 function showToast(msg, isError = false) {
   const box = el('toastMsg');
   if (!box) return;
+  box.setAttribute('role', isError ? 'alert' : 'status');
+  box.setAttribute('aria-live', isError ? 'assertive' : 'polite');
   box.textContent = msg;
   box.style.color = isError ? '#ef4444' : '';
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     box.textContent = '';
-  }, 2600);
+  }, 2800);
 }
 
 function getRawSearch() {

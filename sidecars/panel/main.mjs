@@ -28,12 +28,18 @@ import {
 } from '../../scripts/lore_and_presets.mjs';
 import {
   VALID_SCOPE_MODES,
+  clearConversationOverride,
   collectActiveDelimiters,
   getScopeInfo,
   loadEffectiveState,
   saveEffectiveState,
   setScopeMode,
+  stagePresetForNextNewChat,
 } from '../../scripts/session_scope.mjs';
+import {
+  VALID_LAUNCH_AGENTS,
+  launchAgentInDesktopWindow,
+} from './cdp_agent_launcher.mjs';
 import { CdpCleanerDaemon } from './cdp_cleaner.mjs';
 import {
   isTrustedSidecarRequest,
@@ -394,6 +400,68 @@ app.api(
       state.uiDecoratorEnabled
     );
     return jsonResponse(buildStateSnapshot(convId, state));
+  },
+  'POST'
+);
+
+app.api(
+  '/api/launch-agent',
+  async (body, req) => {
+    if (!isTrustedSidecarRequest(req)) {
+      return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
+    }
+    try {
+      const payload = parseBody(body);
+      const convId = resolveRequestConvId(req, payload);
+      const agent = String(payload.agent || '').trim().toLowerCase();
+      if (!VALID_LAUNCH_AGENTS.includes(agent)) {
+        return jsonResponse(
+          { ok: false, error: '目标主代理无效（支持 rp-pure | rp-worldbook | main）' },
+          400
+        );
+      }
+      const launch = await launchAgentInDesktopWindow(agent);
+      if (!launch.ok) {
+        return jsonResponse(
+          { ok: false, error: launch.error || '桌面端路由切换失败', launch },
+          503
+        );
+      }
+      const scope = getScopeInfo(convId);
+      if (scope.scopeMode === 'global') {
+        const currGlobal = loadEffectiveState(convId);
+        if (agent === 'main' && (currGlobal.profile !== 'tech' || currGlobal.spacerMode !== 0)) {
+          saveEffectiveState(
+            convId,
+            { profile: 'tech', spacerMode: 0 },
+            process.env,
+            { forceGlobal: true }
+          );
+        } else if (agent !== 'main' && currGlobal.profile === 'tech') {
+          saveEffectiveState(
+            convId,
+            { profile: 'rp_full' },
+            process.env,
+            { forceGlobal: true }
+          );
+        }
+      } else if (agent === 'main') {
+        clearConversationOverride('');
+      } else {
+        const curr = loadEffectiveState(convId);
+        if (curr.profile !== 'tech' || curr.spacerMode > 0) {
+          cloneSessionToNextNewChat(convId);
+        } else {
+          stagePresetForNextNewChat({ ...curr, profile: 'rp_full' });
+        }
+      }
+      return jsonResponse({
+        ...buildStateSnapshot(convId),
+        launch,
+      });
+    } catch (err) {
+      return jsonResponse({ ok: false, error: err?.message || '纯净主代理启动失败' }, 500);
+    }
   },
   'POST'
 );

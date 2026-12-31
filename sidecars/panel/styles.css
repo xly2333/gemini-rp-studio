@@ -268,27 +268,15 @@ body {
   flex-shrink: 0;
 }
 
-.pure-agent-tip {
+.pure-launcher {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
   margin-top: 2px;
   padding: 6px 8px;
   border-radius: 6px;
   background: var(--bg-subtle);
   border: 1px dashed var(--border-color);
-  color: var(--text-muted);
-  font-size: 11px;
-  line-height: 1.45;
-}
-
-.pure-agent-tip code {
-  padding: 1px 4px;
-  border-radius: 4px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-color);
-  color: var(--text-main);
-}
-
-.pure-agent-tip strong {
-  color: var(--accent-color);
 }
 
 .seg-4 {
@@ -318,8 +306,13 @@ body {
   font-weight: 500;
 }
 
-.seg-btn:hover {
+.seg-btn:hover:not(:disabled) {
   border-color: var(--accent-color);
+}
+
+button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
 }
 
 .seg-btn.active {

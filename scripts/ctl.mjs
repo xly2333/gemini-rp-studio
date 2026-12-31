@@ -1,5 +1,9 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import {
+  VALID_LAUNCH_AGENTS,
+  launchAgentInDesktopWindow,
+} from '../sidecars/panel/cdp_agent_launcher.mjs';
+import {
   MODULE_KEYS,
   VALID_ANCHOR_ROLES,
   VALID_POVS,
@@ -21,10 +25,12 @@ import {
 } from './lore_and_presets.mjs';
 import {
   VALID_SCOPE_MODES,
+  clearConversationOverride,
   getScopeInfo,
   loadEffectiveState,
   saveEffectiveState,
   setScopeMode,
+  stagePresetForNextNewChat,
 } from './session_scope.mjs';
 
 const BRAIN_UUID_RE =
@@ -152,9 +158,11 @@ function formatSummary(state, convId = '', forceGlobal = false, asJson = false) 
         spacerMode: state.spacerMode,
         delimiter: state.delimiter,
         pov: state.pov,
+        proseVariant: state.proseVariant,
         anchorRole: state.anchorRole,
         showInlineBadge: state.showInlineBadge,
         cdpCleanerEnabled: state.cdpCleanerEnabled,
+        uiDecoratorEnabled: state.uiDecoratorEnabled,
         autoMitigate: state.autoMitigate,
         codeRepoGuard: state.codeRepoGuard,
         forceReanchorSeq: state.forceReanchorSeq,
@@ -172,13 +180,13 @@ function formatSummary(state, convId = '', forceGlobal = false, asJson = false) 
   const modLabel =
     payload.activeModules.length > 0 ? payload.activeModules.join(', ') : 'none';
   return [
-    `[RP Studio] target=${targetLabel} | profile=${state.profile} | spacer=${state.spacerMode} (${state.delimiter}) | pov=${state.pov} | anchor=${state.anchorRole} | ~${payload.estimatedTokens} tokens`,
+    `[RP Studio] target=${targetLabel} | profile=${state.profile} | spacer=${state.spacerMode} (${state.delimiter}) | pov=${state.pov} | prose=${state.proseVariant} | anchor=${state.anchorRole} | ~${payload.estimatedTokens} tokens`,
     `  active_modules: ${modLabel} | softMetaphor=${state.modules.softMetaphor ? 'on' : 'off'} | repoGuard=${state.codeRepoGuard ? 'on' : 'off'} | lore=${lore.text.length}c (${lore.injectMode}) | reanchor_seq=${state.forceReanchorSeq}`,
     `  data_dir: ${paths.dataDir}`,
   ].join('\n');
 }
 
-function main() {
+async function main() {
   try {
     const { asJson, forceGlobal, convId, args } = extractCliOptions(process.argv.slice(2));
     const cmd = (args[0] || 'status').toLowerCase();
@@ -316,6 +324,79 @@ function main() {
       return;
     }
 
+    if (cmd === 'agent') {
+      const agentName = String(args[1] || '').trim().toLowerCase();
+      if (!VALID_LAUNCH_AGENTS.includes(agentName)) {
+        throw new Error(
+          `Usage: node ./scripts/ctl.mjs agent <${VALID_LAUNCH_AGENTS.join('|')}>`
+        );
+      }
+      const nav = await launchAgentInDesktopWindow(agentName, process.env);
+      if (!nav || nav.ok !== true) {
+        const detail = (nav && nav.error) || 'CDP navigation unavailable';
+        const msg =
+          `[RP Studio] CDP launch failed for "${agentName}": ${detail}. ` +
+          `Fallback: run "agy --agent ${agentName}" in terminal.`;
+        if (asJson) {
+          console.error(JSON.stringify({ ok: false, agent: agentName, error: detail }, null, 2));
+        } else {
+          console.error(msg);
+        }
+        process.exit(1);
+      }
+
+      let presetAction = 'none';
+      const scope = getScopeInfo(convId);
+      if (scope.scopeMode === 'global') {
+        const currGlobal = loadEffectiveState(convId);
+        if (agentName === 'main' && (currGlobal.profile !== 'tech' || currGlobal.spacerMode !== 0)) {
+          saveEffectiveState(
+            convId,
+            { profile: 'tech', spacerMode: 0 },
+            process.env,
+            { forceGlobal: true }
+          );
+          presetAction = 'global_reset_tech';
+        } else if (agentName !== 'main' && currGlobal.profile === 'tech') {
+          saveEffectiveState(convId, { profile: 'rp_full' }, process.env, { forceGlobal: true });
+          presetAction = 'global_rp_full';
+        }
+      } else if (agentName === 'main') {
+        clearConversationOverride('', process.env);
+        presetAction = 'cleared';
+      } else {
+        const curr = loadEffectiveState(convId);
+        if (curr.profile !== 'tech' || curr.spacerMode > 0) {
+          cloneSessionToNextNewChat(convId, process.env);
+          presetAction = 'cloned_to_next_new_chat';
+        } else {
+          stagePresetForNextNewChat({ ...curr, profile: 'rp_full' }, process.env);
+          presetAction = 'staged_rp_full';
+        }
+      }
+
+      if (asJson) {
+        console.log(
+          JSON.stringify(
+            {
+              ok: true,
+              agent: agentName,
+              presetAction,
+              pathname: nav.pathname || '/',
+              activeChip: nav.activeChip || '',
+            },
+            null,
+            2
+          )
+        );
+      } else {
+        console.log(
+          `[RP Studio] Switched main agent -> ${agentName} (${presetAction}) | activeChip=${nav.activeChip || '(none)'}`
+        );
+      }
+      return;
+    }
+
     if (cmd === 'lore') {
       const sub = String(args[1] || 'show').toLowerCase();
       if (sub === 'show') {
@@ -362,7 +443,7 @@ function main() {
     }
 
     throw new Error(
-      `Unknown command "${cmd}". Commands: status, scope, profile, spacer, toggle, pov, anchor, reanchor, reset, clone, lore, export, import`
+      `Unknown command "${cmd}". Commands: status, scope, profile, spacer, toggle, pov, prose, anchor, reanchor, reset, clone, agent, lore, export, import`
     );
   } catch (err) {
     console.error(`[RP Studio Error] ${err.message}`);
@@ -370,4 +451,4 @@ function main() {
   }
 }
 
-main();
+await main();

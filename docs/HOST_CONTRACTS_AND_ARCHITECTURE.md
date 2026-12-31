@@ -152,3 +152,7 @@
 3. **零 React 冲突的纯文本卡片装饰铁律（`sidecars/panel/dom_decorator.mjs` v1）**：
    - 严禁让模型直接输出内联 HTML/CSS（无酒馆 `promptOnly` 剥离机制会永久撑爆轨迹上下文），也严禁在前端用 `insertBefore` / `appendChild` 包裹聊天气泡内的 `<p>` 节点（会导致 React 流式切换阶段报 `NotFoundError: Failed to execute 'removeChild'`）；
    - `dom_decorator.mjs` 仅在 `<head>` 挂载单条 `<style data-rp-decorator-style="true">`，并对非代码块内匹配 `[日期 | 时间 | 地点 | 天气 °C]` 或 `[💭 角色: 潜台词]` 的独立 `<p>` 设置 `data-rp-card="header|thought"` 属性，关闭开关时一键清除样式与属性。
+4. **`Antigravity 2.43.1 (stable)` 桌面端主代理无刷新切换契约（`cdp_agent_launcher.mjs`）**：
+   - 公开稳定版桌面端前端配置中 `agentScriptsFeature.showSelector` 为 `false`（隐藏了 `+` 菜单内的智能体子项），但新建对话路由 `/` 原生保留 `?customSubagent=<name>` 参数，且内置 TanStack `BrowserHistory` 已包装 `window.history.pushState` 同步派发路由通知、挂载 `selected-agent-chip` 并持久化 `new-convo-selected-agent`（传 `?customSubagent=main` 即清空恢复默认主智能体）。
+5. **`rp-pure` 轨迹 `gen_metadata` 真实请求包拆解（首轮 `450 Tokens`）**：
+   - 实测首轮总输入从默认主代理的 `~15,000+ Tokens`（39 KB `systemPrompt` + 18 工具）降至 **`450 Tokens`**：官方全部默认系统提示词段落（含 `<identity>`、`<guidelines>`、`<artifacts>` 等）、全局 `AGENTS.md`、Skills、MCP 与 17 个工具均 **0 字符残留**；宿主底层仅固定保留 1 个保底 `manage_task` 工具 Schema（~180t）、每轮用户消息外层 `<USER_REQUEST>`/`<ADDITIONAL_METADATA>` XML 信封（~30–80t）及通道层安全扫描器。

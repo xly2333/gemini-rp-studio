@@ -56,8 +56,13 @@
               <span class="seg-sub">完整模拟</span>
             </button>
           </div>
-          <div class="pure-agent-tip">
-            纯净扮演：输入框 <code>+</code> → <code>🤖</code> 选 <strong>rp-pure</strong>（0全局规则/0工具，省~1.4万t）或 <strong>rp-worldbook</strong>
+          <div class="pure-launcher">
+            <span class="sub-label">一键纯净主代理新对话（剥离全局规则/MCP，首轮 ~450t）</span>
+            <div class="seg-grid seg-3 compact" role="group" aria-label="开启纯净扮演主代理新对话">
+              <button type="button" class="seg-btn" data-launch-agent="rp-pure" title="无刷新切至新建对话并挂载 rp-pure（0工具/0全局 AGENTS.md/0 MCP，自动预置剧情态）">🤖 rp-pure</button>
+              <button type="button" class="seg-btn" data-launch-agent="rp-worldbook" title="无刷新切至新建对话并挂载 rp-worldbook（屏蔽全局规则与 MCP，仅保留文件读写工具）">📖 worldbook</button>
+              <button type="button" class="seg-btn" data-launch-agent="main" title="恢复新建对话为标准全量编程主智能体（Tech 0 注入）">↩ 默认主代理</button>
+            </div>
           </div>
         </section>
 

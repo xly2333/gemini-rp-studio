@@ -3,16 +3,17 @@
 [![Antigravity Plugin](https://img.shields.io/badge/Antigravity-Native%20Plugin-4f46e5.svg)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-> **中文** · Antigravity 原生创作与工程隔离套件（`v1.4.0`）：提供**零全局规则纯净扮演主代理**（`rp-pure` / `rp-worldbook`，物理卸载全局 `AGENTS.md`、MCP 与默认编程系统提示词，单轮立省 ~14,500 Tokens）、三态工作流切换（`tech` / `rp_lite` / `rp_full`）、`Carbon/Neon` 模型自适应双文风、0–3 档中文防断尾插桩（CJK Spacer）、`softMetaphor` 成年锚定开关、16 位 SHA-256 会话差量 `PreInvocation` 钩子、四档 `@container` 自适应三标签工作台、免改 `app.asar` 的本地 CDP 实时 `@@` 隐身 v3 + 纯文本状态栏/潜台词卡片装饰器 v1，以及双层 `Injection Radar` 风控雷达。
+> **中文** · Antigravity 原生创作与工程隔离套件（`v1.4.1`）：提供**零全局规则纯净扮演主代理**（`rp-pure` / `rp-worldbook`，物理卸载全局 `AGENTS.md`、MCP 与默认编程系统提示词，首轮实测账单由 `~15,000+` 降至 **`450 Tokens`**）与面板**一键无刷新纯净新对话启动栏**、三态工作流切换（`tech` / `rp_lite` / `rp_full`）、`Carbon/Neon` 模型自适应双文风、0–3 档中文防断尾插桩（CJK Spacer）、`softMetaphor` 成年锚定开关、16 位 SHA-256 会话差量 `PreInvocation` 钩子、四档 `@container` 自适应三标签工作台、免改 `app.asar` 的本地 CDP 实时 `@@` 隐身 v3 + 纯文本状态栏/潜台词卡片装饰器 v1，以及双层 `Injection Radar` 风控雷达。
 >
-> **English** · A native Antigravity workflow isolation & creative simulation suite (`v1.4.0`) featuring **zero-global-rule custom primary agents** (`rp-pure` & `rp-worldbook` stripping global `AGENTS.md`, MCPs, and ~14.5k tokens of coding harness bloat), tri-state profiles (`tech` / `rp_lite` / `rp_full`), `Carbon/Neon` model-aware dual prose, 4-level CJK spacer (`0..3`), `softMetaphor` tone guard, 16-char SHA-256 delta `PreInvocation` hook, `@container` 3-tab workbench, zero-React-conflict CDP delimiter cleaner v3 + plaintext card decorator v1, and Dual-Layer `Injection Radar`.
+> **English** · A native Antigravity workflow isolation & creative simulation suite (`v1.4.1`) featuring **zero-global-rule custom primary agents** (`rp-pure` & `rp-worldbook`, cutting first-turn input from ~15k+ down to **450 tokens**) with one-click CDP `pushState` new-chat launcher, tri-state profiles (`tech` / `rp_lite` / `rp_full`), `Carbon/Neon` model-aware dual prose, 4-level CJK spacer (`0..3`), `softMetaphor` tone guard, 16-char SHA-256 delta `PreInvocation` hook, `@container` 3-tab workbench, zero-React-conflict CDP delimiter cleaner v3 + plaintext card decorator v1, and Dual-Layer `Injection Radar`.
 
 ---
 
 ## 核心特性 / Key Features
 
-0. **零全局规则纯净扮演主代理 / Zero-Global-Rule Pure Primary Agents (`agents/rp-pure.md` & `agents/rp-worldbook.md`)**
-   - 在聊天输入框左下角点击 **`+` → `🤖 (Agent)`** 即可选择 **`rp-pure`**（零工具、零全局 `AGENTS.md`、零 MCP、剔除默认编程提示词，单轮减少约 `14,500 Tokens` 无关上下文与“极简短句”干扰）或 **`rp-worldbook`**（同样隔离全局规则与 MCP，仅保留 `read_file` / `write_file` / `edit_file` 与 `/rp`、`/spacer` 供读写本地世界书和存档）。
+0. **零全局规则纯净扮演主代理 + 面板一键无刷新启动 / Zero-Global-Rule Pure Primary Agents (`agents/rp-pure.md` & `agents/rp-worldbook.md`)**
+   - 直接点击右侧面板顶部的 **`🤖 rp-pure`** 或 **`📖 worldbook`** 按钮（或运行 `ctl.mjs agent rp-pure` / `agy --agent rp-pure`），即可零白屏切至新建对话页并在输入框左下角挂载 `🤖 rp-pure` 标签（点 **`↩ 默认主代理`** 一键恢复标准编码主智能体）。
+   - **`rp-pure`**：零工具、零全局 `AGENTS.md`、零 MCP、剔除全部默认编程提示词章节，首轮实测总输入仅 **`450 Tokens`**（省去 `~14,500+ Tokens` 无关上下文与“极简短句”干扰）；**`rp-worldbook`**：同样隔离全局规则与 MCP，仅保留 `read_file` / `write_file` / `edit_file` 与 `/rp`、`/spacer` 供读写本地世界书和存档。
 
 1. **三态工作流隔离 + `Carbon/Neon` 模型自适应双文风 + 代码仓护栏 (`tech` / `rp_lite` / `rp_full`)**
    - 默认开启 **`仅本对话`（`scopeMode: "session"`）**：在某个跑团/小说窗口开启 RP 或自定义分隔符仅对该会话生效，其它写代码窗口与新开对话恒为 `Tech` **0 注入**；内置 **`codeRepoGuard`** 在检测到 `package.json`、`pyproject.toml` 等软件工程目录时自动保护为 `Tech` 0 注入（放行纯小说 `.md` 目录）。
@@ -95,8 +96,9 @@ gemini-rp-studio/
 ├── sidecars/
 │   └── panel/
 │       ├── sidecar.json
+│       ├── cdp_agent_launcher.mjs           # 桌面主窗口 CDP pushState 无刷新主代理新对话导航器
 │       ├── http_security.mjs                # 跨站 403 防护、载荷容错解析与会话 ID 提取纯函数
-│       ├── main.mjs                         # SidecarApp 服务 + 后台 CDP 守护 + 雷达/便签/预设路由
+│       ├── main.mjs                         # SidecarApp 服务 + 后台 CDP 守护 + launch-agent/雷达/便签/预设路由
 │       ├── dom_cleaner.mjs                  # 浏览器端跨 SPAN 流式实时隐身与富文本干净复制引擎 v3
 │       ├── dom_decorator.mjs                # 浏览器端零节点冲突纯文本状态栏/潜台词卡片装饰器 v1
 │       ├── cdp_cleaner.mjs                  # CDP 端口探测与多分隔符/装饰器单趟同步守护进程
@@ -137,10 +139,10 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemin
 ```
 
 ### 2. 推荐互动叙事 / 类酒馆 (SillyTavern-like) 工作流
-1. **选择纯净主代理（彻底屏蔽全局编码规则与无关工具）**：新建对话（`Ctrl+N`），点击输入框左下角 **`+` → `🤖 (Agent)`** 选择 **`rp-pure`**（纯聊天叙事，省 ~14,500 Tokens）或 **`rp-worldbook`**（需要读写本地 `world.md` / `save.md` 时使用）。
-2. **切档**：在右侧 **RP Studio** 面板点选 `RP Full`（或发送 `/rp full`），文风保持 `Auto 自适应`（`Neon` 自动走宽松小说文风、`Carbon` 自动走紧凑写实），按需开启 `文学隐喻 / 成年锚定` 与 `Spacer 2 档`。
+1. **一键开启纯净扮演新对话**：在右侧 **RP Studio** 面板点击 **`🤖 rp-pure`**（纯对话叙事，首轮仅 ~450t）或 **`📖 worldbook`**（需要读写本地 `world.md` / `save.md` 时使用）——主窗口会自动无刷新跳至新对话页并在输入框左下角挂上 `🤖 rp-pure` 胶囊，且自动预置好剧情态。
+2. **微调档位**：文风保持 `Auto 自适应`（`Neon` 自动走宽松小说文风、`Carbon` 自动走紧凑写实），按需开启 `文学隐喻 / 成年锚定` 与 `Spacer 2 档`。
 3. **皮下导演沟通 (OOC) 与报错回滚**：对话中发送 `(OOC: ...)` 可随时暂停扮演与导演讨论走向；若某轮触发外审截断，**请先删除/回滚报错那一轮消息**再调高 `Spacer` 重试。
-4. **零干扰切回写代码**：日常默认主代理的新对话自动处于 `Tech` + `Spacer 0` 态，完全保留你的全局 `AGENTS.md` 与全部开发工具（0 额外 Token）。
+4. **一键切回日常写代码**：点击面板上的 **`↩ 默认主代理`**，新建对话立即恢复为带全局 `AGENTS.md` 与全部 18 个开发工具的标准主智能体（`Tech` 0 注入）。
 
 ---
 
@@ -158,6 +160,7 @@ node ./scripts/ctl.mjs pov <hybrid|3rd|2nd|1st>
 node ./scripts/ctl.mjs anchor <system|user|off>
 node ./scripts/ctl.mjs reanchor
 node ./scripts/ctl.mjs lore <show|clear|mode <reanchor|always|off>|文本内容>
+node ./scripts/ctl.mjs agent <rp-pure|rp-worldbook|main>
 node ./scripts/ctl.mjs clone
 node ./scripts/ctl.mjs reset [--all]
 node ./scripts/ctl.mjs export [preset.json]
