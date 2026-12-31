@@ -1,11 +1,14 @@
 /**
- * 桌面端纯净主代理新对话一键导航器 (CDP SPA Router Launcher)。
+ * 桌面端主代理新对话一键导航器 (CDP SPA Router Launcher)。
  *
  * 背景：Antigravity 2.43.1 (stable) 桌面端前端将 agentScriptsFeature.showSelector 设为 false，
  * 隐藏了输入框 "+" 菜单中的智能体子菜单；但其新建对话路由 ("/") 原生支持 ?customSubagent=<name>
  * 参数并由内置 TanStack BrowserHistory 监听 pushState 无刷新切换、挂载 selected-agent-chip。
+ *
+ * v1.5.0：支持内置 rp-pure / rp-worldbook / main 及所有托管在 ~/.gemini/config/agents/*.md 的自定义主代理。
  */
 
+import { AGENT_NAME_RE, getLaunchableAgentsMap } from '../../scripts/agent_factory.mjs';
 import {
   evaluateOverCdpWebSocket,
   fetchJsonWithTimeout,
@@ -13,6 +16,16 @@ import {
 } from './cdp_cleaner.mjs';
 
 export const VALID_LAUNCH_AGENTS = ['rp-pure', 'rp-worldbook', 'main'];
+
+export function isValidLaunchAgentName(agentName, allowedNames = null) {
+  const clean = String(agentName || '').trim().toLowerCase();
+  if (!clean) return false;
+  if (clean === 'main') return true;
+  if (!AGENT_NAME_RE.test(clean)) return false;
+  if (allowedNames instanceof Set) return allowedNames.has(clean);
+  if (Array.isArray(allowedNames)) return allowedNames.includes(clean);
+  return true;
+}
 
 export function isMainDesktopWindowTarget(target) {
   if (!target || typeof target !== 'object') return false;
@@ -24,7 +37,8 @@ export function isMainDesktopWindowTarget(target) {
 }
 
 export function buildAgentNavigationScript(agentName) {
-  if (!VALID_LAUNCH_AGENTS.includes(agentName)) {
+  const clean = String(agentName || '').trim().toLowerCase();
+  if (!isValidLaunchAgentName(clean)) {
     throw new Error(`无效的主代理名称: ${agentName}`);
   }
   const fn = async function navigateToAgentNewChat(win, targetAgent) {
@@ -103,25 +117,30 @@ export function buildAgentNavigationScript(agentName) {
 
     return {
       ok: true,
+      settled,
       targetAgent,
       pathname: String(win.location.pathname || '/'),
       activeChip: chipText,
     };
   };
 
-  return `(${fn.toString()})(globalThis, ${JSON.stringify(agentName)})`;
+  return `(${fn.toString()})(globalThis, ${JSON.stringify(clean)})`;
 }
 
 export async function launchAgentInDesktopWindow(agentName, env = process.env) {
-  if (!VALID_LAUNCH_AGENTS.includes(agentName)) {
-    throw new Error(`不支持的目标主代理 "${agentName}"（可选 rp-pure | rp-worldbook | main）`);
+  const clean = String(agentName || '').trim().toLowerCase();
+  const launchableMap = getLaunchableAgentsMap(env);
+  if (!launchableMap.has(clean)) {
+    const names = Array.from(launchableMap.keys()).join(' | ');
+    throw new Error(`未找到目标主代理 "${agentName}"（当前可用: ${names}）`);
   }
+
   const portInfo = readActivePortInfo(env);
   if (!portInfo.found || !portInfo.port) {
     return {
       ok: false,
       reason: 'missing_port',
-      error: `未检测到本地 CDP 调试端口，请先开启快捷方式调试参数并重启客户端（或终端运行 agy --agent ${agentName}）`,
+      error: `未检测到本地 CDP 调试端口，请先开启快捷方式调试参数并重启客户端（或终端运行 agy --agent ${clean}）`,
     };
   }
 
@@ -145,7 +164,7 @@ export async function launchAgentInDesktopWindow(agentName, env = process.env) {
     };
   }
 
-  const expr = buildAgentNavigationScript(agentName);
+  const expr = buildAgentNavigationScript(clean);
   const navRes = await evaluateOverCdpWebSocket(mainWin.webSocketDebuggerUrl, expr, 2500, true);
   if (!navRes || typeof navRes !== 'object' || navRes.ok !== true) {
     return {
@@ -154,5 +173,8 @@ export async function launchAgentInDesktopWindow(agentName, env = process.env) {
       error: (navRes && navRes.error) || '桌面端路由跳转执行失败',
     };
   }
-  return navRes;
+  return {
+    ...navRes,
+    agentMeta: launchableMap.get(clean),
+  };
 }

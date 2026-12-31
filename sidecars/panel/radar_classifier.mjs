@@ -110,6 +110,7 @@ export function analyzeTrajectoryTurn(
 
   const hasToolStepsBetween = turnSteps.some((s) => !ALLOWED_PURE_CHAT_STEP_TYPES.has(s.type));
   const hasExpandedItems = userSteps.some((s) => s.hasExpandedItems);
+  const hasMedia = userSteps.some((s) => s.hasMedia);
   const hasCompanionRefusalPhrase = respSteps.some((s) => s.hasCompanionRefusalPhrase);
   const isTurnAborted = turnSteps.some(
     (s) =>
@@ -248,14 +249,14 @@ export function analyzeTrajectoryTurn(
     };
   }
 
-  if (hasToolStepsBetween || hasExpandedItems) {
+  if (hasToolStepsBetween || hasExpandedItems || hasMedia) {
     if (sonarTriggered) {
       const top = triggeredMonitors[0];
       return {
         level: 'sonar',
         signal: 'sonar_triggered',
         label: `宿主风控触发 (${top.monitor})`,
-        detail: `${top.reason || 'Triggered: true'} · 本轮含工具/技能展开，已由宿主日志捕获风控。`,
+        detail: `${top.reason || 'Triggered: true'} · 本轮含工具/附件展开，已由宿主日志捕获风控。`,
         conversationId: convId,
         stepIdx: curr.lastStepIdx,
         rollbackAdvised: true,
@@ -266,11 +267,13 @@ export function analyzeTrajectoryTurn(
     }
     return {
       level: 'ok',
-      signal: 'tool_or_skill_exempt',
-      label: '正常 (工具/技能轮已豁免差分)',
-      detail: hasToolStepsBetween
-        ? '本轮含工具调用返回，自动跳过输入残差差分以防假阳性。'
-        : '本轮含斜杠指令或附件展开，自动跳过输入残差差分。',
+      signal: hasMedia ? 'media_exempt' : 'tool_or_skill_exempt',
+      label: hasMedia ? '正常 (含图片/附件轮已豁免差分)' : '正常 (工具/技能轮已豁免差分)',
+      detail: hasMedia
+        ? '本轮包含图片或多模态附件，自动跳过纯文本输入残差差分以防假阳性。'
+        : hasToolStepsBetween
+          ? '本轮含工具调用返回，自动跳过输入残差差分以防假阳性。'
+          : '本轮含斜杠指令或附件展开，自动跳过输入残差差分。',
       conversationId: convId,
       stepIdx: curr.lastStepIdx,
       rollbackAdvised: false,

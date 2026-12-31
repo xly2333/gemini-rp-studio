@@ -546,7 +546,8 @@ async function main() {
     assert.equal(mock3.calls.at(-1).op, 'replaceState');
     assert.equal(mock3.calls.at(-1).url, '/?project=demo');
 
-    assert.throws(() => buildAgentNavigationScript('invalid'), /无效的主代理名称/);
+    assert.ok(buildAgentNavigationScript('clean-coder').includes('clean-coder'));
+    assert.throws(() => buildAgentNavigationScript('../evil'), /无效的主代理名称/);
   });
 
   console.log(`\nDOM & HTTP SELFTEST PASSED: ${passed}/${passed} suites green.`);

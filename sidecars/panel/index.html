@@ -7,6 +7,7 @@
   <title>RP Studio</title>
   <script src="/preload.js"></script>
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/agent_studio.css">
 </head>
 <body>
   <main class="shell">
@@ -56,13 +57,14 @@
               <span class="seg-sub">完整模拟</span>
             </button>
           </div>
-          <div class="pure-launcher">
-            <span class="sub-label">一键纯净主代理新对话（剥离全局规则/MCP，首轮 ~450t）</span>
+          <div class="pure-launcher" id="pureLauncherBox">
+            <span class="sub-label">一键主代理新对话（剥离全局规则/MCP，支持自定义主代理）</span>
             <div class="seg-grid seg-3 compact" role="group" aria-label="开启纯净扮演主代理新对话">
               <button type="button" class="seg-btn" data-launch-agent="rp-pure" title="无刷新切至新建对话并挂载 rp-pure（0工具/0全局 AGENTS.md/0 MCP，自动预置剧情态）">🤖 rp-pure</button>
               <button type="button" class="seg-btn" data-launch-agent="rp-worldbook" title="无刷新切至新建对话并挂载 rp-worldbook（屏蔽全局规则与 MCP，仅保留文件读写工具）">📖 worldbook</button>
               <button type="button" class="seg-btn" data-launch-agent="main" title="恢复新建对话为标准全量编程主智能体（Tech 0 注入）">↩ 默认主代理</button>
             </div>
+            <div class="custom-agent-row" id="customAgentLauncherRow" hidden></div>
           </div>
         </section>
 
@@ -237,6 +239,7 @@
             <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="preview">实时预览</button>
             <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="prompts">词库微调</button>
             <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="lore">便签 &amp; 预设</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="agents">主代理工坊</button>
           </div>
 
           <div id="tabPanePreview" class="tab-pane">
@@ -295,6 +298,8 @@
               <input id="fileImportPreset" type="file" accept=".json,application/json" hidden>
             </div>
           </div>
+
+          <div id="tabPaneAgents" class="tab-pane" hidden></div>
         </section>
       </div>
     </div>
@@ -305,6 +310,8 @@
   </main>
   <script src="/radar_ui.js"></script>
   <script src="/workbench_ui.js"></script>
+  <script src="/agent_inventory_ui.js"></script>
+  <script src="/agent_studio_ui.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

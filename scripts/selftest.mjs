@@ -388,7 +388,11 @@ function main() {
 
   console.log(`\nCORE SELFTEST PASSED: ${passed}/${passed} suites green.`);
 
-  for (const subScript of ['selftest_dom_and_http.mjs', 'selftest_radar.mjs']) {
+  for (const subScript of [
+    'selftest_dom_and_http.mjs',
+    'selftest_radar.mjs',
+    'selftest_agents.mjs',
+  ]) {
     const subRes = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, 'scripts', subScript)], {
       stdio: 'inherit',
     });

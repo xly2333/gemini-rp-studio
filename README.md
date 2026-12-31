@@ -3,17 +3,18 @@
 [![Antigravity Plugin](https://img.shields.io/badge/Antigravity-Native%20Plugin-4f46e5.svg)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-> **中文** · Antigravity 原生创作与工程隔离套件（`v1.4.1`）：提供**零全局规则纯净扮演主代理**（`rp-pure` / `rp-worldbook`，物理卸载全局 `AGENTS.md`、MCP 与默认编程系统提示词，首轮实测账单由 `~15,000+` 降至 **`450 Tokens`**）与面板**一键无刷新纯净新对话启动栏**、三态工作流切换（`tech` / `rp_lite` / `rp_full`）、`Carbon/Neon` 模型自适应双文风、0–3 档中文防断尾插桩（CJK Spacer）、`softMetaphor` 成年锚定开关、16 位 SHA-256 会话差量 `PreInvocation` 钩子、四档 `@container` 自适应三标签工作台、免改 `app.asar` 的本地 CDP 实时 `@@` 隐身 v3 + 纯文本状态栏/潜台词卡片装饰器 v1，以及双层 `Injection Radar` 风控雷达。
+> **中文** · Antigravity 原生创作、工程隔离与**主代理上下文工坊**套件（`v1.5.0`）：提供**零全局规则纯净扮演主代理**（`rp-pure` / `rp-worldbook`，首轮降至 **`450 Tokens`**）与第 4 标签页**「主代理与初始上下文工坊」**（全量脱敏盘点本机 MCP/工具/Rules/Skills/默认系统块，自由勾选生成 `~/.gemini/config/agents/*.md`、支持跨禁用态单挂 MCP、实时 Token 预算条与顶栏动态一键无刷新启动）、三态工作流切换（`tech` / `rp_lite` / `rp_full`）、`Carbon/Neon` 双文风、0–3 档中文防断尾插桩、16 位 SHA-256 差量 `PreInvocation` 钩子、免改 `app.asar` 的本地 CDP 实时 `@@` 隐身 v3 + 卡片美化 v1，以及双层 `Injection Radar` 风控雷达（含多模态发图豁免）。
 >
-> **English** · A native Antigravity workflow isolation & creative simulation suite (`v1.4.1`) featuring **zero-global-rule custom primary agents** (`rp-pure` & `rp-worldbook`, cutting first-turn input from ~15k+ down to **450 tokens**) with one-click CDP `pushState` new-chat launcher, tri-state profiles (`tech` / `rp_lite` / `rp_full`), `Carbon/Neon` model-aware dual prose, 4-level CJK spacer (`0..3`), `softMetaphor` tone guard, 16-char SHA-256 delta `PreInvocation` hook, `@container` 3-tab workbench, zero-React-conflict CDP delimiter cleaner v3 + plaintext card decorator v1, and Dual-Layer `Injection Radar`.
+> **English** · A native Antigravity workflow isolation, creative simulation & **Primary Agent Context Studio** suite (`v1.5.0`) featuring **zero-global-rule custom primary agents** (`rp-pure` & `rp-worldbook`, cutting first-turn input from ~15k+ to **450 tokens**), an interactive **Agent Studio** tab (redacted context inventory, visual `~/.gemini/config/agents/*.md` builder with per-agent MCP/tools/rules/skills/hooks toggles, live token budget meter & dynamic CDP launcher), tri-state profiles, `Carbon/Neon` dual prose, 4-level CJK spacer, delta `PreInvocation` hook, CDP cleaner v3 + card decorator v1, and Dual-Layer `Injection Radar` (with multimodal media exemption).
 
 ---
 
 ## 核心特性 / Key Features
 
-0. **零全局规则纯净扮演主代理 + 面板一键无刷新启动 / Zero-Global-Rule Pure Primary Agents (`agents/rp-pure.md` & `agents/rp-worldbook.md`)**
-   - 直接点击右侧面板顶部的 **`🤖 rp-pure`** 或 **`📖 worldbook`** 按钮（或运行 `ctl.mjs agent rp-pure` / `agy --agent rp-pure`），即可零白屏切至新建对话页并在输入框左下角挂载 `🤖 rp-pure` 标签（点 **`↩ 默认主代理`** 一键恢复标准编码主智能体）。
-   - **`rp-pure`**：零工具、零全局 `AGENTS.md`、零 MCP、剔除全部默认编程提示词章节，首轮实测总输入仅 **`450 Tokens`**（省去 `~14,500+ Tokens` 无关上下文与“极简短句”干扰；宿主底层仅固定保留 `manage_task` ~180t、用户消息外层 `<USER_REQUEST>`/`<ADDITIONAL_METADATA>` XML 信封 ~30–80t 及通道层安全扫描器）；**`rp-worldbook`**：同样隔离全局规则与 MCP，仅保留 `read_file` / `write_file` / `edit_file` 与 `/rp`、`/spacer` 供读写本地世界书和存档。
+0. **零全局规则纯净扮演主代理 + 主代理与初始上下文工坊 (`agents/*.md` & Tab 4 `Agent Studio`)**
+   - 直接点击右侧面板顶部的 **`🤖 rp-pure`**、**`📖 worldbook`** 或任意新建的 **`⚡ <自定义主代理>`** 按钮（或运行 `ctl.mjs agent <名称>` / `agy --agent <名称>`），零白屏切至新建对话页并挂上 `🤖 <名称>` 标签（点 **`↩ 默认主代理`** 恢复标准编码主智能体）。
+   - **主代理工坊 & 初始上下文全景（Tab 4）**：全量脱敏盘点本机影响首轮上下文的 7 大类组件（宿主底座、默认系统块、18 工具、MCP、Rules、Skills、Hooks），可视化新建/克隆/编辑 `~/.gemini/config/agents/<名称>.md`，自由组合工具/Rules/Skills/Hooks 与跨禁用态单挂 MCP（`env`/`headers` 仅后端 `0o600` 本地装配、绝不传给前端），实时预算条呈现首轮 Token 构成。
+   - **`rp-pure`**：零工具、零全局 `AGENTS.md`、零 MCP、剔除默认编程提示词，首轮实测仅 **`450 Tokens`**；**`rp-worldbook`**：隔离全局规则与 MCP，仅保留文件读写与 `/rp` `/spacer`。
 
 1. **三态工作流隔离 + `Carbon/Neon` 模型自适应双文风 + 代码仓护栏 (`tech` / `rp_lite` / `rp_full`)**
    - 默认开启 **`仅本对话`（`scopeMode: "session"`）**：在某个跑团/小说窗口开启 RP 或自定义分隔符仅对该会话生效，其它写代码窗口与新开对话恒为 `Tech` **0 注入**；内置 **`codeRepoGuard`** 在检测到 `package.json`、`pyproject.toml` 等软件工程目录时自动保护为 `Tech` 0 注入（放行纯小说 `.md` 目录）。
@@ -55,6 +56,7 @@ gemini-rp-studio/
 ├── HANDOFF.md                               # 版本交接、踩坑台账与运维手册
 ├── docs/
 │   ├── ENGINEERING_RULES.md                 # 开发规范与防回归拦截表
+│   ├── AGENT_STUDIO_GUIDE.md                # v1.5.0 主代理与初始上下文工坊架构指南
 │   ├── HOST_CONTRACTS_AND_ARCHITECTURE.md   # Antigravity 2.43.1 底层宿主契约深度参考
 │   ├── RADAR_AND_HOOKS_REFERENCE.md         # 6 大钩子全表与双层风控雷达数学模型
 │   ├── RESEARCH_GEMINI4_AND_COMMUNITY.md    # Gemini 4 三道防线、628 条社区情报与旧预设审计
@@ -87,9 +89,13 @@ gemini-rp-studio/
 │   ├── lore_and_presets.mjs                 # 会话 <lore_state> 设定便签、预设克隆/导入导出与记忆重置
 │   ├── pre_invoke.mjs                       # PreInvocation 差量状态机与代码仓自动护栏
 │   ├── ctl.mjs                              # CLI 统一控制器（支持 --conv / --new-chat / --global）
+│   ├── context_catalog.mjs                  # 本机 18 工具/系统块常量表与后端原始 MCP 采集器
+│   ├── context_inventory.mjs                # 脱敏初始上下文全景盘点与实时 Token 预算计算器
+│   ├── agent_factory.mjs                    # ~/.gemini/config/agents/*.md 安全编译与托管 CRUD 工厂
 │   ├── selftest.mjs                         # 零依赖 12/12 核心状态机、纯净主代理与双文风自检入口
 │   ├── selftest_dom_and_http.mjs            # 零依赖 7/7 DOM v3、卡片装饰器 v1、CDP 启动器与 HTTP 门禁自检
-│   ├── selftest_radar.mjs                   # 零依赖 4/4 双层雷达、多字节日志与自动对冲自检套件（合计 23/23）
+│   ├── selftest_radar.mjs                   # 零依赖 4/4 双层雷达、多字节日志与自动对冲自检套件
+│   ├── selftest_agents.mjs                  # 零依赖 4/4 主代理工坊、防泄密与多模态雷达豁免自检（合计 27/27）
 │   ├── sync_host.mjs                        # 工作区 -> 宿主插件目录原子镜像同步与 SHA-256 校验器
 │   ├── enable_cdp_shortcut.ps1              # Windows 快捷方式开启/撤销 --remote-debugging-port=0
 │   └── patch_asar_fallback.mjs              # 无调试端口环境下的可选离线原子 app.asar 补丁脚本
@@ -108,6 +114,10 @@ gemini-rp-studio/
 │       ├── radar_engine.mjs                 # 分会话单飞采样、近 10 轮残差历史与自动对冲调度器
 │       ├── radar_ui.js                      # 面板五态雷达卡片与近 10 轮残差历史条前端模块
 │       ├── workbench_ui.js                  # 词库实时语法校验、设定便签与预设克隆/导入导出模块
+│       ├── agent_api.mjs                    # /api/context-inventory、/api/agents 与动态 /api/launch-agent 路由
+│       ├── agent_inventory_ui.js            # 初始上下文全景视图、预算条与动态顶栏经典 IIFE 模块
+│       ├── agent_studio_ui.js               # 第 4 标签页自定义主代理工坊经典 IIFE 模块
+│       ├── agent_studio.css                 # 4 列 Tab、预算条与主代理工坊独立样式表
 │       ├── index.html
 │       ├── styles.css
 │       └── app.js
@@ -160,7 +170,8 @@ node ./scripts/ctl.mjs pov <hybrid|3rd|2nd|1st>
 node ./scripts/ctl.mjs anchor <system|user|off>
 node ./scripts/ctl.mjs reanchor
 node ./scripts/ctl.mjs lore <show|clear|mode <reanchor|always|off>|文本内容>
-node ./scripts/ctl.mjs agent <rp-pure|rp-worldbook|main>
+node ./scripts/ctl.mjs inventory [--json]
+node ./scripts/ctl.mjs agent <rp-pure|rp-worldbook|main|自定义主代理名>
 node ./scripts/ctl.mjs clone
 node ./scripts/ctl.mjs reset [--all]
 node ./scripts/ctl.mjs export [preset.json]
@@ -184,10 +195,11 @@ agy plugin validate --strict .
 其他 AI 代理接手维护或二开本仓库时，请直接按以下顺序阅读（**注意：原生插件根目录禁放 `AGENTS.md`，开发红线位于 `docs/ENGINEERING_RULES.md`**）：
 
 1. [`HANDOFF.md`](HANDOFF.md) — 零上下文接手 4 条铁律（`<20 KB` 模块边界与水位表）、全模块职责与超时/容量参数总表、提交演进史与一键验收命令。
-2. [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) — 硬性开发红线、三目录隔离拓扑与 `23/23` 防回归门禁清单。
-3. [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) — Antigravity `v2.43.1` 宿主底层契约（`protojson`、`plugin://` 鉴权、`app.asar` 与 CDP `:54517` 探活规范）。
-4. [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md) — 6 大生命周期钩子全表、`language_server.log` 本地审查捕获与相邻账单步进差分（$\Delta P - \Delta E$）数学模型。
-5. [`docs/RESEARCH_GEMINI4_AND_COMMUNITY.md`](docs/RESEARCH_GEMINI4_AND_COMMUNITY.md) & [`docs/decisions-injection-radar.md`](docs/decisions-injection-radar.md) — Gemini 4 三道防线调研基线、628 条社区实测情报与 `/grill` 架构决策记录。
+2. [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) — 硬性开发红线、三目录隔离拓扑与 `27/27` 防回归门禁清单。
+3. [`docs/AGENT_STUDIO_GUIDE.md`](docs/AGENT_STUDIO_GUIDE.md) — `v1.5.0` 主代理与初始上下文工坊架构、脱敏边界与隔离环境变量说明。
+4. [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) — Antigravity `v2.43.1` 宿主底层契约（`protojson`、`plugin://` 鉴权、`app.asar` 与 CDP 探活规范）。
+5. [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md) — 6 大生命周期钩子全表、`language_server.log` 本地审查捕获与相邻账单步进差分（$\Delta P - \Delta E$）数学模型。
+6. [`docs/RESEARCH_GEMINI4_AND_COMMUNITY.md`](docs/RESEARCH_GEMINI4_AND_COMMUNITY.md) & [`docs/decisions-injection-radar.md`](docs/decisions-injection-radar.md) — Gemini 4 三道防线调研基线、628 条社区实测情报与 `/grill` 架构决策记录。
 
 ---
 

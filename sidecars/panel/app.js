@@ -244,6 +244,9 @@ function renderSnapshot(snap) {
   if (window.__rpStudioWorkbenchUi) {
     window.__rpStudioWorkbenchUi.renderLoreSection(snap);
   }
+  if (window.__rpStudioAgentUi && Array.isArray(snap.launchableAgents)) {
+    window.__rpStudioAgentUi.renderDynamicLauncher(snap.launchableAgents);
+  }
 }
 
 async function patchState(patch, toastText = '配置已保存') {
@@ -410,8 +413,12 @@ function bindEvents() {
       el('tabPanePreview').hidden = tab !== 'preview';
       el('tabPanePrompts').hidden = tab !== 'prompts';
       if (el('tabPaneLore')) el('tabPaneLore').hidden = tab !== 'lore';
+      if (el('tabPaneAgents')) el('tabPaneAgents').hidden = tab !== 'agents';
       if (tab === 'prompts' && window.__rpStudioWorkbenchUi) {
         window.__rpStudioWorkbenchUi.ensurePromptsLoaded();
+      }
+      if (tab === 'agents' && window.__rpStudioAgentUi) {
+        void window.__rpStudioAgentUi.ensureLoaded();
       }
     });
   });
@@ -440,6 +447,13 @@ function bindEvents() {
   }
   if (window.__rpStudioWorkbenchUi) {
     window.__rpStudioWorkbenchUi.bindWorkbenchEvents({
+      apiCall,
+      renderSnapshot,
+      showToast,
+    });
+  }
+  if (window.__rpStudioAgentUi) {
+    window.__rpStudioAgentUi.bindAgentStudioEvents({
       apiCall,
       renderSnapshot,
       showToast,

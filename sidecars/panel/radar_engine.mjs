@@ -120,12 +120,16 @@ export function buildWindowTrajectoryProbeScript(cascadeId) {
         let userText = '';
         let itemsCount = 0;
         let hasExpandedItems = false;
+        let hasMedia = false;
         if (type === 'CORTEX_STEP_TYPE_USER_INPUT' && s.userInput) {
           userText = String(s.userInput.userResponse || '');
           const items = Array.isArray(s.userInput.items) ? s.userInput.items : [];
           itemsCount = items.length;
           hasExpandedItems = items.some((it) => it && typeof it === 'object' && !('text' in it && Object.keys(it).length === 1));
           if (itemsCount > 1) hasExpandedItems = true;
+          const mediaArr = s.userInput.media || s.userInput.images || s.userInput.attachments || s.userInput.files;
+          hasMedia = (Array.isArray(mediaArr) && mediaArr.length > 0) ||
+            items.some((it) => it && typeof it === 'object' && ('media' in it || 'image' in it || 'mimeType' in it));
         }
         let sysText = '';
         if (type === 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE' && s.systemMessage) {
@@ -147,6 +151,7 @@ export function buildWindowTrajectoryProbeScript(cascadeId) {
           userText,
           itemsCount,
           hasExpandedItems,
+          hasMedia,
           sysText,
           hasCompanionRefusalPhrase,
         };

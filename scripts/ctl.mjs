@@ -1,8 +1,8 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import {
-  VALID_LAUNCH_AGENTS,
-  launchAgentInDesktopWindow,
-} from '../sidecars/panel/cdp_agent_launcher.mjs';
+import { applyLinkedProfileAfterLaunch } from '../sidecars/panel/agent_api.mjs';
+import { launchAgentInDesktopWindow } from '../sidecars/panel/cdp_agent_launcher.mjs';
+import { getLaunchableAgentsMap, listStudioAgents } from './agent_factory.mjs';
+import { collectContextInventory } from './context_inventory.mjs';
 import {
   MODULE_KEYS,
   VALID_ANCHOR_ROLES,
@@ -25,12 +25,10 @@ import {
 } from './lore_and_presets.mjs';
 import {
   VALID_SCOPE_MODES,
-  clearConversationOverride,
   getScopeInfo,
   loadEffectiveState,
   saveEffectiveState,
   setScopeMode,
-  stagePresetForNextNewChat,
 } from './session_scope.mjs';
 
 const BRAIN_UUID_RE =
@@ -324,11 +322,32 @@ async function main() {
       return;
     }
 
+    if (cmd === 'inventory' || cmd === 'context') {
+      const inv = collectContextInventory(process.env);
+      const agents = listStudioAgents(process.env, inv);
+      if (asJson) {
+        console.log(JSON.stringify({ ok: true, inventory: inv, agents }, null, 2));
+      } else {
+        const s = inv.defaultAgentSummary;
+        console.log(
+          `[RP Studio Context] default=~${s.totalEstTokens}t (host:${s.breakdown.hostFloor}t sys:${s.breakdown.defaultSystem}t tools:${s.breakdown.tools}t mcp:${s.breakdown.mcp}t rules:${s.breakdown.rules}t skills:${s.breakdown.skills}t)`
+        );
+        console.log(
+          `  mcp_servers(${inv.mcpServers.length}): ${inv.mcpServers.map((m) => `${m.id}[${m.globallyEnabled ? 'on' : 'off'}/${m.toolCount}t]`).join(', ') || 'none'}`
+        );
+        console.log(
+          `  launchable_agents: main, ${agents.launchable.map((a) => `${a.name}(~${a.estTokens}t)`).join(', ')}`
+        );
+      }
+      return;
+    }
+
     if (cmd === 'agent') {
+      const launchable = getLaunchableAgentsMap(process.env);
       const agentName = String(args[1] || '').trim().toLowerCase();
-      if (!VALID_LAUNCH_AGENTS.includes(agentName)) {
+      if (!launchable.has(agentName)) {
         throw new Error(
-          `Usage: node ./scripts/ctl.mjs agent <${VALID_LAUNCH_AGENTS.join('|')}>`
+          `Usage: node ./scripts/ctl.mjs agent <${Array.from(launchable.keys()).join('|')}>`
         );
       }
       const nav = await launchAgentInDesktopWindow(agentName, process.env);
@@ -345,35 +364,13 @@ async function main() {
         process.exit(1);
       }
 
-      let presetAction = 'none';
-      const scope = getScopeInfo(convId);
-      if (scope.scopeMode === 'global') {
-        const currGlobal = loadEffectiveState(convId);
-        if (agentName === 'main' && (currGlobal.profile !== 'tech' || currGlobal.spacerMode !== 0)) {
-          saveEffectiveState(
-            convId,
-            { profile: 'tech', spacerMode: 0 },
-            process.env,
-            { forceGlobal: true }
-          );
-          presetAction = 'global_reset_tech';
-        } else if (agentName !== 'main' && currGlobal.profile === 'tech') {
-          saveEffectiveState(convId, { profile: 'rp_full' }, process.env, { forceGlobal: true });
-          presetAction = 'global_rp_full';
-        }
-      } else if (agentName === 'main') {
-        clearConversationOverride('', process.env);
-        presetAction = 'cleared';
-      } else {
-        const curr = loadEffectiveState(convId);
-        if (curr.profile !== 'tech' || curr.spacerMode > 0) {
-          cloneSessionToNextNewChat(convId, process.env);
-          presetAction = 'cloned_to_next_new_chat';
-        } else {
-          stagePresetForNextNewChat({ ...curr, profile: 'rp_full' }, process.env);
-          presetAction = 'staged_rp_full';
-        }
-      }
+      const meta = launchable.get(agentName);
+      const presetAction = applyLinkedProfileAfterLaunch(
+        agentName,
+        meta?.linkedProfile || (agentName === 'main' ? 'tech' : 'keep'),
+        convId,
+        process.env
+      );
 
       if (asJson) {
         console.log(
@@ -443,7 +440,7 @@ async function main() {
     }
 
     throw new Error(
-      `Unknown command "${cmd}". Commands: status, scope, profile, spacer, toggle, pov, prose, anchor, reanchor, reset, clone, agent, lore, export, import`
+      `Unknown command "${cmd}". Commands: status, scope, profile, spacer, toggle, pov, prose, anchor, reanchor, reset, clone, inventory, agent, lore, export, import`
     );
   } catch (err) {
     console.error(`[RP Studio Error] ${err.message}`);
