@@ -26,13 +26,19 @@ function showToast(msg, isError = false) {
   }, 2600);
 }
 
+const SIDECAR_TOKEN = new URLSearchParams(window.location.search || '').get('token') || '';
+
 async function apiCall(url, method = 'GET', body = undefined) {
+  const headers = { Accept: 'application/json' };
+  if (SIDECAR_TOKEN) {
+    headers['X-Sidecar-Token'] = SIDECAR_TOKEN;
+  }
   const init = {
     method,
-    headers: { Accept: 'application/json' },
+    headers,
   };
   if (body !== undefined) {
-    init.headers['Content-Type'] = 'application/json';
+    headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
   }
   const res = await fetch(url, init);

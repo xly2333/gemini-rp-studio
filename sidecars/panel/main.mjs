@@ -1,8 +1,11 @@
-import { execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { Response, SidecarApp } from 'sidecar_sdk';
+
+const execFileAsync = promisify(execFile);
 import {
   PLUGIN_ROOT,
   PROMPT_FILES,
@@ -72,7 +75,7 @@ function buildStateSnapshot(stateInput) {
   };
 }
 
-function runShortcutHelper(mode = 'status') {
+async function runShortcutHelper(mode = 'status') {
   if (process.platform !== 'win32') {
     return { supported: false, message: '快捷方式脚本仅适用于 Windows 平台' };
   }
@@ -80,7 +83,7 @@ function runShortcutHelper(mode = 'status') {
   const psArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-Json'];
   if (mode === 'status') psArgs.push('-StatusOnly');
   if (mode === 'undo') psArgs.push('-Undo');
-  const stdout = execFileSync('powershell.exe', psArgs, {
+  const { stdout } = await execFileAsync('powershell.exe', psArgs, {
     encoding: 'utf8',
     timeout: 8000,
   });
@@ -214,13 +217,13 @@ app.api(
 
 app.api(
   '/api/cdp-shortcut',
-  (body) => {
+  async (body) => {
     try {
       const payload = parseBody(body);
       const mode = ['enable', 'undo', 'status'].includes(payload.mode)
         ? payload.mode
         : 'status';
-      const result = runShortcutHelper(mode);
+      const result = await runShortcutHelper(mode);
       return jsonResponse({ ok: true, result });
     } catch (err) {
       return jsonResponse({ ok: false, error: err?.message || '快捷方式操作失败' }, 500);
