@@ -6,10 +6,12 @@
 import { closeSync, existsSync, openSync, readSync, readdirSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { StringDecoder } from 'node:string_decoder';
 
 const MAX_INITIAL_TAIL_BYTES = 256 * 1024;
 const MAX_READ_BYTES_PER_TICK = 512 * 1024;
 const MAX_STORED_EVENTS = 120;
+const MAX_TRUSTED_AGE_MS = 7 * 24 * 3600 * 1000;
 
 const GLOG_HEADER_RE =
   /^(?:ERROR:\s+logging before google\.Init:\s+)?([IWEF])(\d{2})(\d{2})\s+(\d{2}):(\d{2}):(\d{2})\.(\d{3,6})\s+(\d+)\s+([A-Za-z0-9_.-]+):\d+\]\s*(.*)$/;
@@ -138,7 +140,12 @@ export class RadarLogScanner {
     const ino = Number(st.ino || 0);
     if (size <= 0) {
       this._clearPendingForFile(filePath);
-      this.cursors.set(filePath, { offset: 0, remainder: '', ino });
+      this.cursors.set(filePath, {
+        offset: 0,
+        remainder: '',
+        ino,
+        decoder: new StringDecoder('utf8'),
+      });
       return;
     }
 
@@ -147,11 +154,13 @@ export class RadarLogScanner {
     if (!cur) {
       const startOffset = size > MAX_INITIAL_TAIL_BYTES ? size - MAX_INITIAL_TAIL_BYTES : 0;
       dropFirstPartialLine = startOffset > 0;
-      cur = { offset: startOffset, remainder: '', ino };
+      cur = { offset: startOffset, remainder: '', ino, decoder: new StringDecoder('utf8') };
     } else if (size < cur.offset || (ino > 0 && cur.ino > 0 && ino !== cur.ino)) {
-      // 日志发生截断或轮转替换，自动归零重扫并清理旧线程残留
+      // 日志发生截断或轮转替换，自动归零重扫并重置多字节 UTF-8 解码器
       this._clearPendingForFile(filePath);
-      cur = { offset: 0, remainder: '', ino };
+      cur = { offset: 0, remainder: '', ino, decoder: new StringDecoder('utf8') };
+    } else if (!cur.decoder) {
+      cur.decoder = new StringDecoder('utf8');
     }
 
     if (size === cur.offset) {
@@ -177,7 +186,9 @@ export class RadarLogScanner {
     }
 
     if (bytesRead <= 0) return;
-    let chunkText = cur.remainder + buf.subarray(0, bytesRead).toString('utf8');
+    // 使用 StringDecoder 流式缓冲跨越切片边界的 UTF-8 多字节序列（如中文），杜绝 U+FFFD 乱码
+    const decoded = cur.decoder.write(buf.subarray(0, bytesRead));
+    const chunkText = cur.remainder + decoded;
     const lines = chunkText.split(/\r?\n/);
     const nextRemainder = lines.pop() ?? '';
     if (dropFirstPartialLine && lines.length > 0) {
@@ -194,6 +205,7 @@ export class RadarLogScanner {
       offset: cur.offset + bytesRead,
       remainder: nextRemainder,
       ino,
+      decoder: cur.decoder,
     });
   }
 
@@ -297,6 +309,7 @@ export class RadarLogScanner {
     const recentBackgroundTriggered = [];
 
     for (const ev of this.events) {
+      if (Math.abs(refNowMs - ev.tsMs) > MAX_TRUSTED_AGE_MS) continue;
       const inTurn = hasValidWindow && ev.tsMs >= winStart && ev.tsMs <= winEnd;
       if (inTurn) {
         matchedInTurn.push(ev);

@@ -4,9 +4,12 @@ import { pathToFileURL } from 'node:url';
 import {
   assemblePromptPayload,
   computeConfigHash,
+  isCodeWorkspace,
   loadSessions,
-  saveSessions,
+  sanitizeConvId,
+  updateSessionRecord,
 } from './core_state.mjs';
+import { resolveActiveLoreText } from './lore_and_presets.mjs';
 import { loadEffectiveState } from './session_scope.mjs';
 
 function emitEmptyAndExit() {
@@ -23,41 +26,61 @@ export function evaluatePreInvocation(input, env = process.env) {
     return { output: {} };
   }
 
-  const convId = String(input.conversationId || 'default').trim() || 'default';
+  const convId = sanitizeConvId(input.conversationId, 'default');
   const sessions = loadSessions(env);
   const prev = sessions[convId] || null;
+
+  // 仅当宿主明确传入有限 initialNumSteps <= 3 时才认定为刚创建的首轮新会话，防旧会话误领空白页预置
+  const stepsNum = Number(input.initialNumSteps);
   const isFreshConversation =
     !prev &&
-    (input.initialNumSteps === undefined ||
-      input.initialNumSteps === null ||
-      Number(input.initialNumSteps) <= 3);
-  const state = loadEffectiveState(convId, env, {
+    input.initialNumSteps !== undefined &&
+    input.initialNumSteps !== null &&
+    Number.isFinite(stepsNum) &&
+    stepsNum <= 3;
+
+  const rawState = loadEffectiveState(convId, env, {
     claimPendingNewConv: isFreshConversation,
   });
-  const hash = computeConfigHash(state, env);
 
-  // 纯开发态新会话且未开插桩：零写入、零注入、零打扰
+  // 代码仓防误触护栏：检测到 package.json / pyproject.toml 等代码工程且护栏开启时，强制保持 Tech 0 注入
+  const shieldedByCodeRepo =
+    Boolean(rawState.codeRepoGuard) && isCodeWorkspace(input.workspacePaths);
+  const state = shieldedByCodeRepo
+    ? { ...rawState, profile: 'tech', spacerMode: 0 }
+    : rawState;
+
+  const loreText = shieldedByCodeRepo
+    ? ''
+    : resolveActiveLoreText(convId, state, prev, env, {
+        claimPendingNewConv: isFreshConversation,
+      });
+
+  // 纯开发态新会话且未开插桩：零锁、零写入、零注入、零打扰
   if (!prev && state.profile === 'tech' && state.spacerMode === 0) {
     return { output: {} };
   }
+
+  const hash = computeConfigHash(state, env, { loreText });
 
   // 会话指纹未变化：跳过重复注入，保护上下文缓存
   if (prev && prev.hash === hash) {
     return { output: {} };
   }
 
-  const payload = assemblePromptPayload(state, { prevSession: prev }, env);
+  const payload = assemblePromptPayload(state, { prevSession: prev, loreText }, env);
+  const nextRecord = {
+    hash,
+    profile: state.profile,
+    spacerMode: state.spacerMode,
+    delimiter: state.delimiter,
+    forceReanchorSeq: state.forceReanchorSeq,
+    activeLoreText: loreText,
+    updatedAt: Date.now(),
+  };
 
-  // 若切回 tech + spacer 0 且既无需恢复角色也无需撤销插桩，仅同步指纹不注入空消息
   if (!payload.systemText && !payload.userAnchorText) {
-    sessions[convId] = {
-      hash,
-      profile: state.profile,
-      spacerMode: state.spacerMode,
-      delimiter: state.delimiter,
-      updatedAt: Date.now(),
-    };
-    saveSessions(sessions, 200, env);
+    updateSessionRecord(convId, nextRecord, 200, env);
     return { output: {} };
   }
 
@@ -78,14 +101,7 @@ export function evaluatePreInvocation(input, env = process.env) {
     injectSteps.push({ userMessage: payload.userAnchorText });
   }
 
-  sessions[convId] = {
-    hash,
-    profile: state.profile,
-    spacerMode: state.spacerMode,
-    delimiter: state.delimiter,
-    updatedAt: Date.now(),
-  };
-  saveSessions(sessions, 200, env);
+  updateSessionRecord(convId, nextRecord, 200, env);
 
   if (injectSteps.length === 0) {
     return { output: {} };

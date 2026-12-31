@@ -7,7 +7,7 @@
  */
 
 import assert from 'node:assert/strict';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { assemblePromptPayload } from './core_state.mjs';
@@ -120,6 +120,24 @@ async function main() {
       scanner.scanNow();
       const winAfterRotate = scanner.queryForStepWindow(stepStart, stepEnd, refNow);
       assert.equal(winAfterRotate.triggeredInTurn.length, 2);
+
+      // UTF-8 多字节跨切片反证：将 3 字节中文拆在两次增量写入之间，StringDecoder 必须零乱码完整还原
+      const utf8Buf = Buffer.from(
+        'I1231 18:30:03.400000 3004 runner.go:74] Monitor agy_tool_safety FINISHED: triggered=true reason="中文多字节完整" duration=95ms\n',
+        'utf8'
+      );
+      const splitAt = utf8Buf.indexOf(Buffer.from('中', 'utf8')) + 1;
+      const fd1 = openSync(logFile, 'a');
+      writeSync(fd1, utf8Buf.subarray(0, splitAt));
+      closeSync(fd1);
+      scanner.scanNow();
+      const fd2 = openSync(logFile, 'a');
+      writeSync(fd2, utf8Buf.subarray(splitAt));
+      closeSync(fd2);
+      scanner.scanNow();
+      const winUtf8 = scanner.queryForStepWindow(stepStart, stepEnd, refNow);
+      assert.equal(winUtf8.triggeredInTurn.length, 3);
+      assert.equal(winUtf8.triggeredInTurn[2].reason, '中文多字节完整');
     });
 
     await testCase('2. 密钥隔离与 :countTokens 缓存：0 明文泄露、同单步仅请求 1 次、超时安全回退', async () => {
@@ -429,6 +447,9 @@ async function main() {
       const snapInWindow = await engine.evaluateSample(stepNextSample);
       assert.equal(snapInWindow.signal, 'sonar_triggered');
       assert.equal(loadEffectiveState('conv-mit', env).spacerMode, 2, 'In-window Sonar log must escalate spacerMode 0 -> 2');
+      assert.equal(snapInWindow.history.length, 2, 'Per-session radar history must track distinct turns');
+      assert.equal(snapInWindow.history[0].stepIdx, 3);
+      assert.equal(snapInWindow.history[1].stepIdx, 5);
     });
   } finally {
     rmSync(tmpRoot, { recursive: true, force: true });

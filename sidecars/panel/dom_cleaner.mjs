@@ -7,7 +7,7 @@
  * 不增删任何 React 持有的 <span> 元素，做到流式逐字零延迟隐藏且绝不破坏 React 虚拟 DOM 卸载。
  */
 
-export const DOM_CLEANER_VERSION = 2;
+export const DOM_CLEANER_VERSION = 3;
 
 export function installDomCleanerInWindow(
   win,
@@ -15,7 +15,7 @@ export function installDomCleanerInWindow(
   initialEnabled = true,
   extraDelimiters = []
 ) {
-  const CLEANER_VERSION = 2;
+  const CLEANER_VERSION = 3;
   const doc = win && win.document;
   if (!doc || !doc.documentElement) {
     return { status: 'no_document' };
@@ -356,8 +356,37 @@ export function installDomCleanerInWindow(
     const selectedText = sel.toString();
     if (!selectedText || !api.quickRe.test(selectedText)) return;
     if (ev.clipboardData && typeof ev.clipboardData.setData === 'function') {
-      api.regex.lastIndex = 0;
-      ev.clipboardData.setData('text/plain', selectedText.replace(api.regex, ''));
+      let cleanedPlain = '';
+      let cleanedHtml = '';
+      if (
+        typeof sel.rangeCount === 'number' &&
+        sel.rangeCount > 0 &&
+        typeof sel.getRangeAt === 'function' &&
+        typeof doc.createElement === 'function'
+      ) {
+        try {
+          const box = doc.createElement('div');
+          for (let i = 0; i < sel.rangeCount; i += 1) {
+            const frag = sel.getRangeAt(i).cloneContents();
+            if (frag) box.appendChild(frag);
+          }
+          scanSubtree(box);
+          cleanedHtml = typeof box.innerHTML === 'string' ? box.innerHTML : '';
+          cleanedPlain = typeof box.innerText === 'string' && box.innerText
+            ? box.innerText
+            : box.textContent || '';
+        } catch {}
+      }
+      if (!cleanedPlain) {
+        api.regex.lastIndex = 0;
+        cleanedPlain = selectedText.replace(api.regex, '');
+      }
+      ev.clipboardData.setData('text/plain', cleanedPlain);
+      if (cleanedHtml) {
+        try {
+          ev.clipboardData.setData('text/html', cleanedHtml);
+        } catch {}
+      }
       ev.preventDefault();
     }
   }

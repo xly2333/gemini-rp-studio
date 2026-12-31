@@ -8,13 +8,13 @@
  */
 
 import { createHash } from 'node:crypto';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
-import { resolveDataDir } from '../../scripts/core_state.mjs';
+import { resolveDataDir, writeJsonAtomic } from '../../scripts/core_state.mjs';
 
 const COUNT_TOKENS_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:countTokens';
-const MAX_CACHE_ENTRIES = 64;
+const MAX_CACHE_ENTRIES = 128;
 const exactTokenCache = new Map();
 
 export function getRadarSecretFilePath(env = process.env) {
@@ -57,11 +57,10 @@ export function saveRadarApiKey(rawInput, env = process.env) {
   if (clean.length < 16 || clean.length > 160 || /\s/.test(clean)) {
     throw new Error('API Key 格式无效（长度需在 16–160 位之间且不含空白字符）');
   }
-  mkdirSync(path.dirname(filePath), { recursive: true });
-  writeFileSync(
+  writeJsonAtomic(
     filePath,
-    `${JSON.stringify({ version: 1, apiKey: clean, updatedAt: Date.now() }, null, 2)}\n`,
-    { encoding: 'utf8', mode: 0o600 }
+    { version: 1, apiKey: clean, updatedAt: Date.now() },
+    0o600
   );
   try {
     chmodSync(filePath, 0o600);

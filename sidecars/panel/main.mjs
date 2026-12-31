@@ -13,8 +13,19 @@ import {
   listAllPrompts,
   loadState,
   resetCustomPrompts,
+  sanitizeConvId,
   saveCustomPrompt,
+  validatePromptSyntax,
 } from '../../scripts/core_state.mjs';
+import {
+  cloneSessionToNextNewChat,
+  exportSessionPreset,
+  getLoreEntry,
+  importSessionPreset,
+  resetConversationMemory,
+  resolveActiveLoreText,
+  saveLoreEntry,
+} from '../../scripts/lore_and_presets.mjs';
 import {
   VALID_SCOPE_MODES,
   collectActiveDelimiters,
@@ -24,6 +35,11 @@ import {
   setScopeMode,
 } from '../../scripts/session_scope.mjs';
 import { CdpCleanerDaemon } from './cdp_cleaner.mjs';
+import {
+  isTrustedSidecarRequest,
+  parseBody,
+  resolveRequestConvId as resolveConvCore,
+} from './http_security.mjs';
 import { RadarEngine, computeMitigationPlan } from './radar_engine.mjs';
 import { getRadarKeyStatus, saveRadarApiKey } from './radar_secret.mjs';
 
@@ -34,6 +50,8 @@ const NO_STORE_HEADERS = {
 };
 
 const app = new SidecarApp();
+let shortcutInFlight = null;
+
 const cdpDaemon = new CdpCleanerDaemon({
   getState: () => loadState(),
   getExtraDelimiters: () => collectActiveDelimiters(),
@@ -57,72 +75,29 @@ function jsonResponse(payload, status = 200) {
   });
 }
 
-function getReqHeader(req, name) {
-  if (!req || !req.headers) return '';
-  const h = req.headers;
-  return String(
-    typeof h.get === 'function' ? h.get(name) || '' : h[name] || h[name.toLowerCase()] || ''
-  ).trim();
-}
-
-function isTrustedSidecarRequest(req) {
-  if (!req || !req.headers) return true;
-  const secSite = getReqHeader(req, 'sec-fetch-site').toLowerCase();
-  if (secSite === 'cross-site') return false;
-  const origin = getReqHeader(req, 'origin');
-  if (!origin || origin === 'null' || origin.startsWith('plugin://')) return true;
-  return /^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::\d+)?$/i.test(origin);
-}
-
-function parseBody(data) {
-  if (!data) return {};
-  if (typeof data === 'object') return data;
-  if (typeof data === 'string') {
-    const trimmed = data.trim();
-    if (!trimmed) return {};
-    return JSON.parse(trimmed);
-  }
-  return {};
-}
-
 function getDefaultConvId() {
-  return String(app?.config?.conversationId || '').trim();
-}
-
-function extractConvIdFromUrlLike(urlStr) {
-  const s = String(urlStr || '').trim();
-  const qIdx = s.indexOf('?');
-  if (qIdx < 0) return '';
-  try {
-    return (new URLSearchParams(s.slice(qIdx)).get('conversationId') || '').trim();
-  } catch {
-    return '';
-  }
+  return sanitizeConvId(app?.config?.conversationId, '');
 }
 
 function resolveRequestConvId(req, bodyObj = null) {
-  if (bodyObj && typeof bodyObj.conversationId === 'string' && bodyObj.conversationId.trim()) {
-    return bodyObj.conversationId.trim();
-  }
-  const hdrConv = getReqHeader(req, 'x-rp-conv-id');
-  if (hdrConv) return hdrConv;
-  const urlConv = extractConvIdFromUrlLike(req?.url);
-  if (urlConv) return urlConv;
-  const refConv = extractConvIdFromUrlLike(getReqHeader(req, 'referer'));
-  if (refConv) return refConv;
-  return getDefaultConvId();
+  return resolveConvCore(req, bodyObj, getDefaultConvId());
 }
 
 function buildStateSnapshot(convId = '', stateOverride = null) {
-  const cleanConv = String(convId || '').trim();
+  const cleanConv = sanitizeConvId(convId, '');
   const state = stateOverride || loadEffectiveState(cleanConv);
-  const preview = assemblePromptPayload(state);
+  const lore = getLoreEntry(cleanConv);
+  const loreText = resolveActiveLoreText(cleanConv, state, null, process.env, {
+    forPreview: true,
+  });
+  const preview = assemblePromptPayload(state, { loreText });
   const paths = getStatePaths();
   const scope = getScopeInfo(cleanConv);
   return {
     ok: true,
     scope,
     state,
+    lore,
     preview: {
       systemText: preview.systemText,
       userAnchorText: preview.userAnchorText,
@@ -143,53 +118,44 @@ async function runShortcutHelper(mode = 'status') {
   if (process.platform !== 'win32') {
     return { supported: false, message: '快捷方式脚本仅适用于 Windows 平台' };
   }
-  const scriptPath = path.join(PLUGIN_ROOT, 'scripts', 'enable_cdp_shortcut.ps1');
-  const psArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-Json'];
-  if (mode === 'status') psArgs.push('-StatusOnly');
-  if (mode === 'undo') psArgs.push('-Undo');
-  const { stdout } = await execFileAsync('powershell.exe', psArgs, {
-    encoding: 'utf8',
-    timeout: 8000,
-    windowsHide: true,
+  if (shortcutInFlight) {
+    return shortcutInFlight;
+  }
+  shortcutInFlight = (async () => {
+    const scriptPath = path.join(PLUGIN_ROOT, 'scripts', 'enable_cdp_shortcut.ps1');
+    const psArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-Json'];
+    if (mode === 'status') psArgs.push('-StatusOnly');
+    if (mode === 'undo') psArgs.push('-Undo');
+    const { stdout } = await execFileAsync('powershell.exe', psArgs, {
+      encoding: 'utf8',
+      timeout: 8000,
+      windowsHide: true,
+    });
+    const lines = String(stdout || '')
+      .split(/\r?\n/)
+      .map((l) => l.trim())
+      .filter(Boolean);
+    const jsonLine =
+      [...lines].reverse().find((l) => l.startsWith('{') && l.endsWith('}')) || '{}';
+    return {
+      supported: true,
+      ...JSON.parse(jsonLine),
+    };
+  })().finally(() => {
+    shortcutInFlight = null;
   });
-  const lines = String(stdout || '')
-    .split(/\r?\n/)
-    .map((l) => l.trim())
-    .filter(Boolean);
-  const jsonLine = [...lines].reverse().find((l) => l.startsWith('{') && l.endsWith('}')) || '{}';
-  return {
-    supported: true,
-    ...JSON.parse(jsonLine),
-  };
+  return shortcutInFlight;
 }
 
-app.page('/', () => {
-  return new Response(readAsset('index.html'), {
-    contentType: 'text/html; charset=utf-8',
-    headers: NO_STORE_HEADERS,
-  });
-});
-
-app.page('/styles.css', () => {
-  return new Response(readAsset('styles.css'), {
-    contentType: 'text/css; charset=utf-8',
-    headers: NO_STORE_HEADERS,
-  });
-});
-
-app.page('/radar_ui.js', () => {
-  return new Response(readAsset('radar_ui.js'), {
-    contentType: 'application/javascript; charset=utf-8',
-    headers: NO_STORE_HEADERS,
-  });
-});
-
-app.page('/app.js', () => {
-  return new Response(readAsset('app.js'), {
-    contentType: 'application/javascript; charset=utf-8',
-    headers: NO_STORE_HEADERS,
-  });
-});
+for (const [route, file, type] of [
+  ['/', 'index.html', 'text/html; charset=utf-8'],
+  ['/styles.css', 'styles.css', 'text/css; charset=utf-8'],
+  ['/radar_ui.js', 'radar_ui.js', 'application/javascript; charset=utf-8'],
+  ['/workbench_ui.js', 'workbench_ui.js', 'application/javascript; charset=utf-8'],
+  ['/app.js', 'app.js', 'application/javascript; charset=utf-8'],
+]) {
+  app.page(route, () => new Response(readAsset(file), { contentType: type, headers: NO_STORE_HEADERS }));
+}
 
 app.api(
   '/api/state',
@@ -231,10 +197,7 @@ app.api(
       }
       const prev = loadEffectiveState(convId);
       const next = saveEffectiveState(convId, patch);
-      if (
-        prev.delimiter !== next.delimiter ||
-        prev.cdpCleanerEnabled !== next.cdpCleanerEnabled
-      ) {
+      if (prev.delimiter !== next.delimiter || prev.cdpCleanerEnabled !== next.cdpCleanerEnabled) {
         await cdpDaemon.syncNow(next.delimiter, next.cdpCleanerEnabled);
       }
       return jsonResponse(buildStateSnapshot(convId, next));
@@ -291,11 +254,7 @@ app.api(
     if (!isTrustedSidecarRequest(req)) {
       return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
     }
-    return jsonResponse({
-      ok: true,
-      files: PROMPT_FILES,
-      prompts: listAllPrompts(),
-    });
+    return jsonResponse({ ok: true, files: PROMPT_FILES, prompts: listAllPrompts() });
   },
   'GET'
 );
@@ -310,19 +269,88 @@ app.api(
       const payload = parseBody(body);
       const convId = resolveRequestConvId(req, payload);
       const action = String(payload.action || 'save').toLowerCase();
+      let validation = null;
+      if (action === 'validate') {
+        const catalog = listAllPrompts();
+        const base = catalog[payload.filename]?.defaultContent || '';
+        validation = validatePromptSyntax(payload.filename, payload.content, base);
+        return jsonResponse({ ok: true, validation });
+      }
       if (action === 'reset') {
         resetCustomPrompts(payload.filename || '');
       } else {
-        saveCustomPrompt(payload.filename, payload.content);
+        const res = saveCustomPrompt(payload.filename, payload.content);
+        validation = res.validation || null;
       }
       return jsonResponse({
         ok: true,
         files: PROMPT_FILES,
         prompts: listAllPrompts(),
+        validation,
         snapshot: buildStateSnapshot(convId),
       });
     } catch (err) {
       return jsonResponse({ ok: false, error: err?.message || '词库更新失败' }, 400);
+    }
+  },
+  'POST'
+);
+
+app.api(
+  '/api/lore',
+  (body, req) => {
+    if (!isTrustedSidecarRequest(req)) {
+      return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
+    }
+    try {
+      const payload = parseBody(body);
+      const convId = resolveRequestConvId(req, payload);
+      saveLoreEntry(convId, {
+        text: payload.text,
+        injectMode: payload.injectMode,
+      });
+      return jsonResponse(buildStateSnapshot(convId));
+    } catch (err) {
+      return jsonResponse({ ok: false, error: err?.message || '设定便签保存失败' }, 400);
+    }
+  },
+  'POST'
+);
+
+app.api(
+  '/api/preset',
+  async (body, req) => {
+    if (!isTrustedSidecarRequest(req)) {
+      return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
+    }
+    try {
+      const payload = parseBody(body);
+      const convId = resolveRequestConvId(req, payload);
+      const action = String(payload.action || 'export').toLowerCase();
+      if (action === 'export') {
+        return jsonResponse({ ok: true, preset: exportSessionPreset(convId) });
+      }
+      if (action === 'clone_new_chat') {
+        cloneSessionToNextNewChat(convId);
+        return jsonResponse({
+          ...buildStateSnapshot(convId),
+          clonedToNewChat: true,
+        });
+      }
+      if (action === 'reset_session') {
+        const next = resetConversationMemory(convId, process.env, {
+          clearLore: Boolean(payload.clearLore),
+        });
+        return jsonResponse(buildStateSnapshot(convId, next));
+      }
+      if (action === 'import') {
+        const { state } = importSessionPreset(convId, payload.preset);
+        await cdpDaemon.syncNow(state.delimiter, state.cdpCleanerEnabled);
+        return jsonResponse(buildStateSnapshot(convId, state));
+      }
+      return jsonResponse({ ok: false, error: `未知的预设操作: ${action}` }, 400);
+    } catch (err) {
+      return jsonResponse({ ok: false, error: err?.message || '预设操作失败' }, 400);
     }
   },
   'POST'
@@ -350,9 +378,7 @@ app.api(
     }
     try {
       const payload = parseBody(body);
-      const mode = ['enable', 'undo', 'status'].includes(payload.mode)
-        ? payload.mode
-        : 'status';
+      const mode = ['enable', 'undo', 'status'].includes(payload.mode) ? payload.mode : 'status';
       const result = await runShortcutHelper(mode);
       return jsonResponse({ ok: true, result });
     } catch (err) {
@@ -390,7 +416,7 @@ app.api(
       const payload = parseBody(body);
       const convId = resolveRequestConvId(req, payload);
       saveRadarApiKey(payload.apiKey ?? '');
-      void radarEngine.refreshLive(convId);
+      await radarEngine.refreshLive(convId);
       return jsonResponse(buildStateSnapshot(convId));
     } catch (err) {
       return jsonResponse({ ok: false, error: err?.message || 'API Key 保存失败' }, 400);
@@ -407,16 +433,20 @@ app.api(
     }
     try {
       const payload = parseBody(body);
-      const convId = resolveRequestConvId(req, payload);
-      const snap = radarEngine.getSnapshot(convId);
-      const curr = loadEffectiveState(convId);
+      const reqConv = resolveRequestConvId(req, payload);
+      const snap = radarEngine.getSnapshot(reqConv);
+      const targetConv = reqConv || sanitizeConvId(snap.conversationId, '');
+      if (!targetConv) {
+        return jsonResponse({ ok: false, error: '未定位到具体会话，无法执行对冲' }, 400);
+      }
+      const curr = loadEffectiveState(targetConv);
       const plan = computeMitigationPlan(curr, snap);
       if (!plan) {
         return jsonResponse({ ok: false, error: '当前雷达状态无需执行对冲动作' }, 400);
       }
-      const next = saveEffectiveState(convId, (s) => plan.applyPatch(s));
+      const next = saveEffectiveState(targetConv, (s) => plan.applyPatch(s));
       await cdpDaemon.syncNow(next.delimiter, next.cdpCleanerEnabled);
-      return jsonResponse(buildStateSnapshot(convId, next));
+      return jsonResponse(buildStateSnapshot(targetConv, next));
     } catch (err) {
       return jsonResponse({ ok: false, error: err?.message || '对冲执行失败' }, 500);
     }
@@ -430,5 +460,4 @@ const radarTimer = setInterval(() => {
   void radarEngine.refreshLive('');
 }, 4000);
 radarTimer.unref?.();
-
 app.run();

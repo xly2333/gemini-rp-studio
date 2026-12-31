@@ -12,6 +12,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -116,11 +117,20 @@ function main() {
     return;
   }
 
+  for (const [rel, srcBuf] of srcFiles.entries()) {
+    if (srcBuf.length >= 20480) {
+      console.error(`[sync_host] 拦截超限文件 (${srcBuf.length} B >= 20480 B): ${rel}`);
+      process.exit(1);
+    }
+  }
+
   mkdirSync(HOST_DIR, { recursive: true });
   for (const [rel, srcBuf] of srcFiles.entries()) {
     const dstPath = path.join(HOST_DIR, rel);
     mkdirSync(path.dirname(dstPath), { recursive: true });
-    writeFileSync(dstPath, srcBuf);
+    const tmpPath = `${dstPath}.${process.pid}.tmp`;
+    writeFileSync(tmpPath, srcBuf);
+    renameSync(tmpPath, dstPath);
   }
   for (const rel of dstFiles.keys()) {
     if (!srcFiles.has(rel)) {

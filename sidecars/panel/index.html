@@ -16,7 +16,7 @@
         <h1 class="brand-title">RP Studio</h1>
         <span class="token-pill" id="tokenBadge">0 Tokens</span>
       </div>
-      <button type="button" class="btn-ghost" id="btnReanchor" title="下一轮对话强制重新注入一次完整规则">
+      <button type="button" class="btn-ghost" id="btnReanchor" title="下一轮对话强制重新注入一次完整规则与设定便签">
         强制重锚 <span class="mono" id="reanchorSeq">#0</span>
       </button>
     </header>
@@ -90,7 +90,7 @@
 
         <section class="panel-block" aria-labelledby="secSafety">
           <div class="block-head">
-            <h2 id="secSafety">正向定性与软过审</h2>
+            <h2 id="secSafety">正向定性 · 软过审 · 代码护栏</h2>
           </div>
           <div class="switch-list">
             <label class="switch-row highlight-row" for="swSoftMetaphor">
@@ -99,6 +99,13 @@
                 <span class="sw-desc">全体角色锚定 20+ 成年，高敏描写转体感与张力（Lite/Full 均生效）</span>
               </span>
               <input id="swSoftMetaphor" type="checkbox" role="switch" switch data-module="softMetaphor">
+            </label>
+            <label class="switch-row" for="swCodeRepoGuard">
+              <span class="sw-meta">
+                <span class="sw-title">代码仓防误触护栏 (codeRepoGuard)</span>
+                <span class="sw-desc">检测到 package.json / pyproject.toml 等代码工程时自动保持 Tech 0 注入</span>
+              </span>
+              <input id="swCodeRepoGuard" type="checkbox" role="switch" switch>
             </label>
             <label class="switch-row" for="swInlineBadge">
               <span class="sw-meta">
@@ -132,6 +139,7 @@
             <div class="rm-cell"><span class="rm-k">本轮思考</span><span class="rm-v" id="rmThink">—</span></div>
             <div class="rm-cell"><span class="rm-k">残差/Sonar</span><span class="rm-v" id="rmResidual">—</span></div>
           </div>
+          <div class="radar-history mono" id="radarHistoryStrip" hidden aria-label="近 10 轮残差轨迹"></div>
           <div class="radar-mitigation-bar" id="radarMitigationBar" hidden>
             <span id="radarMitigationText"></span>
             <button type="button" class="btn-secondary" id="btnRadarManualMitigate" hidden>一键对冲</button>
@@ -221,7 +229,7 @@
             <label class="switch-row" for="swCdpCleaner">
               <span class="sw-meta">
                 <span class="sw-title">自动隐藏聊天气泡分隔符</span>
-                <span class="sw-desc" id="cdpDetailText">跳过代码块与输入框，复制自动洗净分隔符</span>
+                <span class="sw-desc" id="cdpDetailText">流式跨分片零延迟隐藏，富文本复制自动剥离</span>
               </span>
               <input id="swCdpCleaner" type="checkbox" role="switch" switch>
             </label>
@@ -234,10 +242,11 @@
       </div>
 
       <div class="grid-col col-workbench">
-        <section class="panel-block workbench-card" aria-label="提示词预览与词库微调">
+        <section class="panel-block workbench-card" aria-label="提示词预览、词库微调与便签预设">
           <div class="tab-bar" role="tablist">
-            <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="preview">实时组装预览</button>
-            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="prompts">在线词库微调</button>
+            <button type="button" class="tab-btn active" role="tab" aria-selected="true" data-tab="preview">实时预览</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="prompts">词库微调</button>
+            <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="lore">便签 &amp; 预设</button>
           </div>
 
           <div id="tabPanePreview" class="tab-pane">
@@ -254,21 +263,58 @@
               <button type="button" class="btn-ghost" id="btnResetOnePrompt" title="恢复当前文件默认词库">恢复默认</button>
             </div>
             <textarea id="textareaPrompt" class="prompt-editor mono" rows="10" spellcheck="false"></textarea>
+            <div class="prompt-lint-bar" id="promptLintBar" data-state="ok">
+              <span id="promptLintText">语法洁净 · 0/+ 零粘连</span>
+              <span class="mono" id="promptDeltaBadge">Δ 0t</span>
+            </div>
             <div class="prompt-footer">
-              <span class="hint" id="promptStatusHint">纯英文电报流：禁 / 与 + 单词粘连</span>
+              <span class="hint" id="promptStatusHint">出厂基准词库</span>
               <div class="prompt-btns">
                 <button type="button" class="btn-ghost" id="btnResetAllPrompts">全部重置</button>
                 <button type="button" class="btn-primary" id="btnSavePrompt">保存词库</button>
               </div>
             </div>
           </div>
+
+          <div id="tabPaneLore" class="tab-pane" hidden>
+            <div class="sub-field">
+              <div class="preview-toolbar">
+                <span class="sub-label">本会话设定 / 伏笔便签 (&lt;lore_state&gt;)</span>
+                <span class="hint mono" id="loreCharStats">0 / 4000</span>
+              </div>
+              <div class="seg-grid seg-3 compact" role="group" aria-label="便签注入时机">
+                <button type="button" class="seg-btn active" data-lore-mode="reanchor" title="首轮及点击「强制重锚」时刷入，平时 0 额外开销">重锚时刷入</button>
+                <button type="button" class="seg-btn" data-lore-mode="always" title="每次修改保存后下一轮自动同步给模型">随改随注入</button>
+                <button type="button" class="seg-btn" data-lore-mode="off" title="仅作为皮下备忘录保存，不发给模型">仅作备忘</button>
+              </div>
+            </div>
+            <textarea id="textareaLore" class="prompt-editor lore-editor mono" rows="7" maxlength="4000" spellcheck="false" placeholder="记录当前角色关系、持有物品、伤势或未解伏笔（仅绑定当前会话，不污染其它对话）..."></textarea>
+            <div class="prompt-footer">
+              <span class="hint" id="loreStatusHint">仅在 RP Lite / Full 激活时注入</span>
+              <button type="button" class="btn-primary" id="btnSaveLore">保存便签</button>
+            </div>
+
+            <div class="preset-section">
+              <div class="sub-label">会话预设克隆 · 快照备份 · 记忆重置</div>
+              <div class="preset-grid">
+                <button type="button" class="btn-secondary" id="btnCloneNewChat" title="将当前会话的档位、子模块与便签预置给下一条新建对话">克隆到下一新对话</button>
+                <button type="button" class="btn-secondary" id="btnResetSession" title="清除本会话指纹记录并恢复 Tech 0 注入">重置本会话为 Tech</button>
+                <button type="button" class="btn-secondary" id="btnExportPreset">导出预设 JSON</button>
+                <button type="button" class="btn-secondary" id="btnImportPreset">导入预设 JSON</button>
+              </div>
+              <input id="fileImportPreset" type="file" accept=".json,application/json" hidden>
+            </div>
+          </div>
         </section>
       </div>
     </div>
 
-    <footer class="foot-toast" id="toastMsg" aria-live="polite"></footer>
+    <footer class="footer-bar">
+      <span class="toast" id="toastMsg" role="status" aria-live="polite"></span>
+    </footer>
   </main>
   <script src="/radar_ui.js"></script>
+  <script src="/workbench_ui.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

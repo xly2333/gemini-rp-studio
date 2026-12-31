@@ -2,9 +2,11 @@
  * 风控雷达运行时调度器 (Injection Radar Engine)：
  * 1. 通过活跃聊天窗同源只读拉取尾部裁剪后的 GeneratorMetadata 与 TrajectorySteps (<3KB)；
  * 2. 融合 RadarLogScanner 的时间窗门控 Sonar 事件与 radar_secret 的单步缓存 :countTokens；
- * 3. 调用 radar_classifier 执行诊断，并按会话作用域执行非 Tech 模式的单步去重自动对冲（绝不跨窗串台）。
+ * 3. 按会话 ID 分桶管理单飞刷新锁 (`inFlightByKey`) 与近 10 轮残差历史条 (`historyByConv`)，
+ *    自动对冲仅在具体会话 (concrete convId) 内生效，绝不误写空白页预置或跨会话串台。
  */
 
+import { sanitizeConvId } from '../../scripts/core_state.mjs';
 import {
   loadEffectiveState,
   saveEffectiveState,
@@ -28,6 +30,7 @@ const CHAT_URL_CONV_RE = /\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-
 const MAX_MITIGATED_STEP_KEYS = 512;
 const MAX_SESSION_TRACKERS = 200;
 const MAX_CONV_SNAPSHOTS = 64;
+const MAX_HISTORY_TURNS = 10;
 
 function buildIdleSnapshot(convId = '') {
   return {
@@ -42,6 +45,7 @@ function buildIdleSnapshot(convId = '') {
     mitigation: null,
     tokenSource: 'local_only',
     metrics: null,
+    history: [],
     backgroundMonitorCount: 0,
     updatedAt: 0,
   };
@@ -168,21 +172,63 @@ export class RadarEngine {
     this.logScanner = new RadarLogScanner({ env });
     this.sessionTrackers = new Map();
     this.snapshotsByConv = new Map();
+    this.historyByConv = new Map();
     this.mitigatedStepKeys = new Set();
-    this.refreshInFlight = null;
+    this.inFlightByKey = new Map();
     this.lastSnapshot = buildIdleSnapshot('');
   }
 
   getSnapshot(convId = '') {
-    const cleanId = String(convId || '').trim();
+    const cleanId = sanitizeConvId(convId, '');
     if (cleanId && cleanId !== 'default') {
-      return this.snapshotsByConv.get(cleanId) || buildIdleSnapshot(cleanId);
+      const hit = this.snapshotsByConv.get(cleanId);
+      if (hit) {
+        return { ...hit, history: this.historyByConv.get(cleanId) || [] };
+      }
+      return buildIdleSnapshot(cleanId);
     }
     return this.lastSnapshot;
   }
 
+  _recordTurnHistory(convId, diagnosis) {
+    if (!convId || !diagnosis?.metrics || !(diagnosis.stepIdx >= 0)) {
+      return this.historyByConv.get(convId) || [];
+    }
+    let list = this.historyByConv.get(convId);
+    if (!list) {
+      if (this.historyByConv.size >= MAX_CONV_SNAPSHOTS) {
+        const oldest = this.historyByConv.keys().next().value;
+        if (oldest !== undefined) this.historyByConv.delete(oldest);
+      }
+      list = [];
+    } else {
+      this.historyByConv.delete(convId);
+    }
+    const entry = {
+      stepIdx: diagnosis.stepIdx,
+      signal: diagnosis.signal,
+      level: diagnosis.level,
+      label: diagnosis.label,
+      deltaP: diagnosis.metrics.deltaP,
+      residual: diagnosis.metrics.residual,
+      thinkingTokens: diagnosis.metrics.thinkingTokens,
+      at: Date.now(),
+    };
+    const existingIdx = list.findIndex((item) => item.stepIdx === entry.stepIdx);
+    if (existingIdx >= 0) {
+      list[existingIdx] = entry;
+    } else {
+      list.push(entry);
+      if (list.length > MAX_HISTORY_TURNS) {
+        list.splice(0, list.length - MAX_HISTORY_TURNS);
+      }
+    }
+    this.historyByConv.set(convId, list);
+    return list;
+  }
+
   async probeActiveWindowSample(targetConvId = '') {
-    const cleanTarget = String(targetConvId || '').trim();
+    const cleanTarget = sanitizeConvId(targetConvId, '');
     const portInfo = readActivePortInfo(this.env);
     if (!portInfo.found || !portInfo.port) {
       return { ok: false, conversationId: cleanTarget, error: 'cdp_offline' };
@@ -211,10 +257,7 @@ export class RadarEngine {
         const m = CHAT_URL_CONV_RE.exec(String(chosen.url));
         convId = m ? m[1] : '';
       }
-      if (!convId) {
-        const m = CHAT_URL_CONV_RE.exec(String(chosen.url));
-        convId = m ? m[1] : '';
-      }
+      if (!convId) return { ok: false, conversationId: '', error: 'missing_conv_id' };
       const expr = buildWindowTrajectoryProbeScript(convId);
       const sample = await evaluateOverCdpWebSocket(
         chosen.webSocketDebuggerUrl,
@@ -266,12 +309,14 @@ export class RadarEngine {
     }
 
     const logWindow = this.logScanner.queryForStepWindow(turnStartMs, turnEndMs);
+    const convId = sanitizeConvId(sample?.conversationId, '');
+    const hasConcreteConv = Boolean(convId && convId !== 'default');
 
     let exactTurnTokens = null;
     let tokenSource = 'local_only';
-    if (sample?.ok && sample.calls?.length >= 2 && combinedAddedText) {
+    if (hasConcreteConv && sample?.ok && sample.calls?.length >= 2 && combinedAddedText) {
       const tokRes = await countTokensWithKeyCached({
-        cacheKey: `${sample.conversationId}:${currStepIdx}`,
+        cacheKey: `${convId}:${currStepIdx}`,
         text: combinedAddedText,
         env: this.env,
         fetchFn: this.fetchFn,
@@ -280,8 +325,7 @@ export class RadarEngine {
       tokenSource = tokRes.source;
     }
 
-    const convId = sample?.conversationId || '';
-    const prevTracker = convId ? this.sessionTrackers.get(convId) || null : null;
+    const prevTracker = hasConcreteConv ? this.sessionTrackers.get(convId) || null : null;
     const diagnosis = analyzeTrajectoryTurn(sample, {
       logWindow,
       exactTurnTokens,
@@ -290,7 +334,7 @@ export class RadarEngine {
     });
 
     let stickyRollbackAdvised = Boolean(diagnosis.rollbackAdvised);
-    if (convId && diagnosis.metrics) {
+    if (hasConcreteConv && diagnosis.metrics) {
       stickyRollbackAdvised = diagnosis.clearPriorAlert
         ? false
         : Boolean(diagnosis.rollbackAdvised || prevTracker?.stickyRollback);
@@ -309,10 +353,10 @@ export class RadarEngine {
     }
 
     const state = loadEffectiveState(convId, this.env);
-    const plan = computeMitigationPlan(state, diagnosis);
+    const plan = hasConcreteConv ? computeMitigationPlan(state, diagnosis) : null;
     let mitigation = null;
 
-    if (plan) {
+    if (plan && hasConcreteConv) {
       const dedupeKey = `${convId}:${diagnosis.stepIdx}:${diagnosis.signal}`;
       if (state.profile === 'tech') {
         mitigation = {
@@ -356,6 +400,7 @@ export class RadarEngine {
       }
     }
 
+    const history = hasConcreteConv ? this._recordTurnHistory(convId, diagnosis) : [];
     const cleanMetrics = diagnosis.metrics
       ? {
           stepIdx: diagnosis.metrics.stepIdx,
@@ -383,6 +428,7 @@ export class RadarEngine {
       mitigation,
       tokenSource: diagnosis.tokenSource || 'local_only',
       metrics: cleanMetrics,
+      history: [...history],
       triggeredMonitors: (logWindow.triggeredInTurn || []).map((e) => ({
         monitor: e.monitor,
         severity: e.severity,
@@ -392,7 +438,7 @@ export class RadarEngine {
       updatedAt: Date.now(),
     };
 
-    if (convId) {
+    if (hasConcreteConv) {
       if (this.snapshotsByConv.has(convId)) {
         this.snapshotsByConv.delete(convId);
       } else if (this.snapshotsByConv.size >= MAX_CONV_SNAPSHOTS) {
@@ -406,15 +452,18 @@ export class RadarEngine {
   }
 
   async refreshLive(targetConvId = '') {
-    if (this.refreshInFlight) {
-      return this.refreshInFlight;
+    const cleanTarget = sanitizeConvId(targetConvId, '');
+    const bucketKey = cleanTarget || '__active__';
+    if (this.inFlightByKey.has(bucketKey)) {
+      return this.inFlightByKey.get(bucketKey);
     }
-    this.refreshInFlight = (async () => {
-      const sample = await this.probeActiveWindowSample(targetConvId);
+    const task = (async () => {
+      const sample = await this.probeActiveWindowSample(cleanTarget);
       return this.evaluateSample(sample);
     })().finally(() => {
-      this.refreshInFlight = null;
+      this.inFlightByKey.delete(bucketKey);
     });
-    return this.refreshInFlight;
+    this.inFlightByKey.set(bucketKey, task);
+    return task;
   }
 }

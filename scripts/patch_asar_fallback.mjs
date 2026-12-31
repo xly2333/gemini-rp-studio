@@ -1,19 +1,22 @@
 /**
  * 可选离线备选脚本：在无 --remote-debugging-port=0 时，通过 @electron/asar 为 app.asar 挂载
- * web-contents-created 自动注入与 CDP 同源的 @@ 隐身清洗脚本，并支持一键无损回滚 (--undo)。
- *
- * 默认不自动执行；日常推荐优先使用零二进制修改的 Sidecar CDP 热注入方案。
- * 用法：
- *   node ./scripts/patch_asar_fallback.mjs --status
- *   node ./scripts/patch_asar_fallback.mjs --apply
- *   node ./scripts/patch_asar_fallback.mjs --undo
+ * web-contents-created 自动注入与 CDP 同源的 @@ 隐身清洗脚本，并支持一键原子回滚 (--undo)。
  */
 
 import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { loadState } from './core_state.mjs';
+import { collectActiveDelimiters } from './session_scope.mjs';
 import { buildClientCleanerScript } from '../sidecars/panel/cdp_cleaner.mjs';
 
 const PATCH_MARKER_START = '/* __RP_STUDIO_ASAR_PATCH_START__ */';
@@ -29,7 +32,11 @@ function resolveAsarPath() {
 
 function runAsarCli(args) {
   const npxCmd = process.platform === 'win32' ? 'npx.cmd' : 'npx';
-  execFileSync(npxCmd, ['-y', '@electron/asar', ...args], { stdio: 'inherit' });
+  try {
+    execFileSync(npxCmd, ['--no-install', '@electron/asar', ...args], { stdio: 'inherit' });
+  } catch {
+    execFileSync(npxCmd, ['-y', '@electron/asar', ...args], { stdio: 'inherit' });
+  }
 }
 
 function main() {
@@ -58,14 +65,20 @@ function main() {
       console.error(`[RP Studio] 备份文件异常过小，已中止恢复: ${bakPath}`);
       process.exit(1);
     }
-    copyFileSync(bakPath, asarPath);
-    console.log('[RP Studio] 已从备份无损恢复原始 app.asar（需先关闭 Antigravity 再执行）。');
+    const tmpRestore = `${asarPath}.${process.pid}.restore.tmp`;
+    copyFileSync(bakPath, tmpRestore);
+    renameSync(tmpRestore, asarPath);
+    console.log('[RP Studio] 已从备份原子恢复原始 app.asar（需先关闭 Antigravity 再执行）。');
     return;
   }
 
   if (mode === '--apply') {
     const state = loadState();
-    const clientJs = buildClientCleanerScript(state.delimiter, state.cdpCleanerEnabled);
+    const clientJs = buildClientCleanerScript(
+      state.delimiter,
+      state.cdpCleanerEnabled,
+      collectActiveDelimiters()
+    );
     const hookSnippet = [
       '',
       PATCH_MARKER_START,
@@ -91,11 +104,12 @@ function main() {
     }
 
     const workDir = mkdtempSync(path.join(tmpdir(), 'rp-studio-asar-'));
+    const stagedAsar = `${asarPath}.${process.pid}.staged.tmp`;
     try {
       runAsarCli(['extract', asarPath, workDir]);
       const mainJsPath = path.join(workDir, 'dist', 'main.js');
       if (!existsSync(mainJsPath)) {
-        throw new Error(`解包后未找到入口文件 dist/main.js`);
+        throw new Error('解包后未找到入口文件 dist/main.js');
       }
       let src = readFileSync(mainJsPath, 'utf8');
       const startIdx = src.indexOf(PATCH_MARKER_START);
@@ -104,9 +118,11 @@ function main() {
         src = src.slice(0, startIdx) + src.slice(endIdx + PATCH_MARKER_END.length);
       }
       writeFileSync(mainJsPath, `${src.trimEnd()}\n${hookSnippet}`, 'utf8');
-      runAsarCli(['pack', workDir, asarPath]);
-      console.log('[RP Studio] app.asar 离线补丁写入完成。重启 Antigravity 生效。');
+      runAsarCli(['pack', workDir, stagedAsar]);
+      renameSync(stagedAsar, asarPath);
+      console.log('[RP Studio] app.asar 离线补丁原子写入完成。重启 Antigravity 生效。');
     } finally {
+      rmSync(stagedAsar, { force: true });
       rmSync(workDir, { recursive: true, force: true });
     }
     return;

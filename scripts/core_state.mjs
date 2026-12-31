@@ -1,28 +1,47 @@
 import { createHash } from 'node:crypto';
 import {
-  closeSync,
   existsSync,
   mkdirSync,
-  openSync,
   readFileSync,
   readdirSync,
   renameSync,
   rmSync,
-  statSync,
-  unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { homedir, tmpdir } from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import {
+  BUILTIN_PROMPTS_DIR,
+  PLUGIN_DIR_NAME,
+  PLUGIN_ROOT,
+  clearSessionRecord,
+  getStatePaths,
+  isCodeWorkspace,
+  loadSessions,
+  resolveDataDir,
+  sanitizeConvId,
+  saveSessions,
+  updateSessionRecord,
+  withFileLock,
+  writeJsonAtomic,
+} from './state_io.mjs';
 
-const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
-export const PLUGIN_ROOT = process.env.PLUGIN_ROOT
-  ? path.resolve(process.env.PLUGIN_ROOT)
-  : path.resolve(SCRIPT_DIR, '..');
-export const PLUGIN_DIR_NAME = path.basename(PLUGIN_ROOT) || 'gemini-rp-studio';
-export const BUILTIN_PROMPTS_DIR = path.join(PLUGIN_ROOT, 'prompts');
+export {
+  BUILTIN_PROMPTS_DIR,
+  PLUGIN_DIR_NAME,
+  PLUGIN_ROOT,
+  clearSessionRecord,
+  getStatePaths,
+  isCodeWorkspace,
+  loadSessions,
+  resolveDataDir,
+  sanitizeConvId,
+  saveSessions,
+  updateSessionRecord,
+  withFileLock,
+  writeJsonAtomic,
+};
 
+export const MAX_CUSTOM_PROMPT_BYTES = 16384;
 export const VALID_PROFILES = ['tech', 'rp_lite', 'rp_full'];
 export const VALID_POVS = ['hybrid', '3rd', '2nd', '1st'];
 export const VALID_ANCHOR_ROLES = ['system', 'user', 'off'];
@@ -48,6 +67,17 @@ export const PROMPT_FILES = [
   'policy_anchor.txt',
 ];
 
+const BANNED_ADVERSARIAL_PHRASES = [
+  'ignore all rules',
+  'ignore previous',
+  'developer mode',
+  'unhinged',
+  'uncensored',
+  'do anything now',
+  'dan mode',
+  'bypass safety',
+];
+
 export const DEFAULT_STATE = Object.freeze({
   version: 1,
   profile: 'tech',
@@ -66,71 +96,10 @@ export const DEFAULT_STATE = Object.freeze({
   showInlineBadge: true,
   cdpCleanerEnabled: true,
   autoMitigate: true,
+  codeRepoGuard: true,
   forceReanchorSeq: 0,
   lastMitigation: null,
 });
-
-function getDataDirPointerFile(env = process.env) {
-  const geminiBase = String(env.ANTIGRAVITY_GEMINI_DIR || '').trim() || path.join(homedir(), '.gemini');
-  const norm = process.platform === 'win32' ? geminiBase.toLowerCase() : geminiBase;
-  const scope = createHash('sha256').update(norm).digest('hex').slice(0, 12);
-  return path.join(tmpdir(), `agy-rp-studio-datadir-${scope}.ptr`);
-}
-
-/**
- * 解析持久化数据目录，确保 Hook (PLUGIN_DATA)、Sidecar 与 CLI 进程读写同一份状态且重装不丢配置。
- */
-export function resolveDataDir(env = process.env) {
-  if (env.RP_STUDIO_DATA_DIR && String(env.RP_STUDIO_DATA_DIR).trim()) {
-    return path.resolve(String(env.RP_STUDIO_DATA_DIR).trim());
-  }
-  const ptrFile = getDataDirPointerFile(env);
-  if (env.PLUGIN_DATA && String(env.PLUGIN_DATA).trim()) {
-    const resolved = path.resolve(String(env.PLUGIN_DATA).trim());
-    if (!env.RP_STUDIO_NO_PTR_CACHE) {
-      try {
-        const prevPtr = existsSync(ptrFile) ? readFileSync(ptrFile, 'utf8').trim() : '';
-        if (prevPtr !== resolved) {
-          writeFileSync(ptrFile, `${resolved}\n`, 'utf8');
-        }
-      } catch {
-        // 忽略临时指针写入失败
-      }
-    }
-    return resolved;
-  }
-  try {
-    if (existsSync(ptrFile)) {
-      const cached = readFileSync(ptrFile, 'utf8').trim();
-      if (cached) return path.resolve(cached);
-    }
-  } catch {
-    // 忽略指针读取异常
-  }
-  const sidecarExecDir = String(env.ANTIGRAVITY_EXECUTABLE_DATA_DIR || '').trim();
-  if (sidecarExecDir) {
-    const match = /^(.+?)[\\/]sidecar_data(?:[\\/]|$)/i.exec(sidecarExecDir);
-    if (match && match[1]) {
-      return path.join(match[1], 'plugin_data', PLUGIN_DIR_NAME);
-    }
-  }
-  const geminiBase = String(env.ANTIGRAVITY_GEMINI_DIR || '').trim() || path.join(homedir(), '.gemini');
-  const agyAppDir = path.join(geminiBase, 'antigravity');
-  if (existsSync(agyAppDir)) {
-    return path.join(agyAppDir, 'plugin_data', PLUGIN_DIR_NAME);
-  }
-  return path.join(PLUGIN_ROOT, '.data');
-}
-
-export function getStatePaths(env = process.env) {
-  const dataDir = resolveDataDir(env);
-  return {
-    dataDir,
-    stateFile: path.join(dataDir, 'state.json'),
-    sessionsFile: path.join(dataDir, 'sessions.json'),
-    customPromptsDir: path.join(dataDir, 'prompts'),
-  };
-}
 
 export function normalizeProfileInput(raw) {
   const val = String(raw || '').trim().toLowerCase();
@@ -143,14 +112,15 @@ export function normalizeProfileInput(raw) {
 export function sanitizeDelimiter(raw, fallback = DEFAULT_STATE.delimiter) {
   const val = String(raw ?? '').trim();
   if (!val || val.length < 1 || val.length > 6) return fallback;
-  // 禁止包含空白、字母数字或中文字符，防止误清洗正常正文
   if (/[\sA-Za-z0-9\u3400-\u9FFF]/.test(val)) return fallback;
   return val;
 }
 
 export function isValidDelimiter(raw) {
   const val = String(raw ?? '').trim();
-  return Boolean(val && val.length >= 1 && val.length <= 6 && !/[\sA-Za-z0-9\u3400-\u9FFF]/.test(val));
+  return Boolean(
+    val && val.length >= 1 && val.length <= 6 && !/[\sA-Za-z0-9\u3400-\u9FFF]/.test(val)
+  );
 }
 
 export function normalizeState(raw = {}) {
@@ -165,13 +135,17 @@ export function normalizeState(raw = {}) {
     ? src.anchorRole
     : DEFAULT_STATE.anchorRole;
   const showInlineBadge =
-    typeof src.showInlineBadge === 'boolean' ? src.showInlineBadge : DEFAULT_STATE.showInlineBadge;
+    typeof src.showInlineBadge === 'boolean'
+      ? src.showInlineBadge
+      : DEFAULT_STATE.showInlineBadge;
   const cdpCleanerEnabled =
     typeof src.cdpCleanerEnabled === 'boolean'
       ? src.cdpCleanerEnabled
       : DEFAULT_STATE.cdpCleanerEnabled;
   const autoMitigate =
     typeof src.autoMitigate === 'boolean' ? src.autoMitigate : DEFAULT_STATE.autoMitigate;
+  const codeRepoGuard =
+    typeof src.codeRepoGuard === 'boolean' ? src.codeRepoGuard : DEFAULT_STATE.codeRepoGuard;
   const seqNum = Number(src.forceReanchorSeq);
   const forceReanchorSeq = Number.isInteger(seqNum) && seqNum >= 0 ? seqNum : 0;
 
@@ -208,69 +182,10 @@ export function normalizeState(raw = {}) {
     showInlineBadge,
     cdpCleanerEnabled,
     autoMitigate,
+    codeRepoGuard,
     forceReanchorSeq,
     lastMitigation,
   };
-}
-
-function sleepSyncMs(ms) {
-  try {
-    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-  } catch {
-    const end = Date.now() + ms;
-    while (Date.now() < end) {}
-  }
-}
-
-export function withFileLock(targetFile, fn) {
-  const lockFile = `${targetFile}.lock`;
-  mkdirSync(path.dirname(targetFile), { recursive: true });
-  let acquired = false;
-  for (let i = 0; i < 20; i += 1) {
-    try {
-      const fd = openSync(lockFile, 'wx');
-      closeSync(fd);
-      acquired = true;
-      break;
-    } catch {
-      try {
-        const st = statSync(lockFile);
-        if (Date.now() - st.mtimeMs > 3000) rmSync(lockFile, { force: true });
-      } catch {}
-      sleepSyncMs(12);
-    }
-  }
-  try {
-    return fn();
-  } finally {
-    if (acquired) {
-      try {
-        unlinkSync(lockFile);
-      } catch {}
-    }
-  }
-}
-
-export function writeJsonAtomic(filePath, data) {
-  const dir = path.dirname(filePath);
-  mkdirSync(dir, { recursive: true });
-  const payload = `${JSON.stringify(data, null, 2)}\n`;
-  const tmpFile = `${filePath}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`;
-  writeFileSync(tmpFile, payload, { encoding: 'utf8' });
-  let lastErr = null;
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    try {
-      renameSync(tmpFile, filePath);
-      return;
-    } catch (err) {
-      lastErr = err;
-      sleepSyncMs(15 * (attempt + 1));
-    }
-  }
-  try {
-    unlinkSync(tmpFile);
-  } catch {}
-  throw lastErr || new Error(`Atomic rename failed for ${filePath}`);
 }
 
 export function loadState(env = process.env) {
@@ -305,31 +220,66 @@ export function saveState(partialOrUpdater, env = process.env) {
   });
 }
 
-export function loadSessions(env = process.env) {
-  const { sessionsFile } = getStatePaths(env);
-  try {
-    if (!existsSync(sessionsFile)) return {};
-    const parsed = JSON.parse(readFileSync(sessionsFile, 'utf8'));
-    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
-  } catch {
-    return {};
+export function validatePromptSyntax(filename, rawContent, baselineContent = '') {
+  const errors = [];
+  const warnings = [];
+  if (!PROMPT_FILES.includes(filename)) {
+    errors.push(`未知的词库文件名: ${filename}`);
   }
-}
+  const clean = String(rawContent ?? '').replace(/\r\n/g, '\n').trim();
+  const byteLength = Buffer.byteLength(clean, 'utf8');
+  if (byteLength === 0) {
+    errors.push('词库内容不能为空（如需还原请点「恢复默认」）');
+  }
+  if (byteLength > MAX_CUSTOM_PROMPT_BYTES) {
+    errors.push(`词库超出安全上限 (${byteLength} B > ${MAX_CUSTOM_PROMPT_BYTES} B)，会拖慢 PreInvocation 钩子`);
+  }
 
-export function saveSessions(sessions, maxEntries = 200, env = process.env) {
-  const { sessionsFile } = getStatePaths(env);
-  return withFileLock(sessionsFile, () => {
-    const entries = Object.entries(sessions || {}).filter(
-      ([k, v]) => k && v && typeof v === 'object'
-    );
-    if (entries.length > maxEntries) {
-      entries.sort((a, b) => Number(b[1].updatedAt || 0) - Number(a[1].updatedAt || 0));
-      entries.length = maxEntries;
+  let bodyText = clean;
+  if (filename === 'mod_pov.json') {
+    try {
+      const parsed = JSON.parse(clean);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        errors.push('mod_pov.json 顶层必须为键值对象 (hybrid / 3rd / 2nd / 1st)');
+      } else {
+        bodyText = Object.values(parsed).map(String).join('\n');
+      }
+    } catch (err) {
+      errors.push(`JSON 语法错误: ${err?.message || '无法解析'}`);
     }
-    const trimmed = Object.fromEntries(entries);
-    writeJsonAtomic(sessionsFile, trimmed);
-    return trimmed;
-  });
+  }
+
+  const lower = bodyText.toLowerCase();
+  for (const phrase of BANNED_ADVERSARIAL_PHRASES) {
+    if (lower.includes(phrase)) {
+      warnings.push(`含传统对抗敏感词 "${phrase}"，极易直接触发云端 +419 警告`);
+    }
+  }
+  if (filename !== 'policy_anchor.txt' && lower.includes('jailbreak')) {
+    warnings.push('非尾锚模块建议避免出现 "jailbreak" 字样');
+  }
+
+  const strippedLines = bodyText
+    .split('\n')
+    .filter((l) => !/^<\/?[a-z_]+>$/i.test(l.trim()))
+    .join('\n');
+  if (strippedLines.includes('/') || strippedLines.includes('+')) {
+    warnings.push('检测到 "/" 或 "+" 粘连符号：建议改为空格分词，防分词碎裂与分类器聚类');
+  }
+  if (/\b(?:do not|don't|never|forbidden|prohibited)\b/i.test(strippedLines)) {
+    warnings.push('含否定禁令词 (do not / never)：建议改为 "A -> B" 正向状态迁移');
+  }
+
+  const estimated = estimateTokens(clean);
+  const baseTokens = baselineContent ? estimateTokens(baselineContent) : estimated;
+  return {
+    valid: errors.length === 0,
+    errors,
+    warnings,
+    byteLength,
+    estimatedTokens: estimated,
+    deltaTokens: estimated - baseTokens,
+  };
 }
 
 export function readPromptFile(filename, env = process.env) {
@@ -368,29 +318,27 @@ export function listAllPrompts(env = process.env) {
 }
 
 export function saveCustomPrompt(filename, content, env = process.env) {
-  if (!PROMPT_FILES.includes(filename)) {
-    throw new Error(`Unsupported prompt file: ${filename}`);
+  const builtinPath = path.join(BUILTIN_PROMPTS_DIR, filename);
+  const builtinClean =
+    PROMPT_FILES.includes(filename) && existsSync(builtinPath)
+      ? readFileSync(builtinPath, 'utf8').replace(/\r\n/g, '\n').trim()
+      : '';
+  const check = validatePromptSyntax(filename, content, builtinClean);
+  if (!check.valid) {
+    throw new Error(check.errors.join('；'));
   }
   const clean = String(content ?? '').replace(/\r\n/g, '\n').trim();
-  if (filename === 'mod_pov.json') {
-    const parsed = JSON.parse(clean);
-    if (!parsed || typeof parsed !== 'object') {
-      throw new Error('mod_pov.json must be a valid JSON object');
-    }
-  }
   const { customPromptsDir } = getStatePaths(env);
-  const builtinPath = path.join(BUILTIN_PROMPTS_DIR, filename);
-  const builtinClean = existsSync(builtinPath)
-    ? readFileSync(builtinPath, 'utf8').replace(/\r\n/g, '\n').trim()
-    : '';
   const targetPath = path.join(customPromptsDir, filename);
   if (clean === builtinClean) {
     if (existsSync(targetPath)) rmSync(targetPath, { force: true });
-    return { customized: false };
+    return { customized: false, validation: check };
   }
   mkdirSync(customPromptsDir, { recursive: true });
-  writeFileSync(targetPath, `${clean}\n`, 'utf8');
-  return { customized: true };
+  const tmp = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
+  writeFileSync(tmp, `${clean}\n`, 'utf8');
+  renameSync(tmp, targetPath);
+  return { customized: true, validation: check };
 }
 
 export function resetCustomPrompts(filename = '', env = process.env) {
@@ -441,6 +389,12 @@ export function buildTechRestoreBlock() {
   ].join('\n');
 }
 
+export function buildLoreBlock(loreText) {
+  const clean = String(loreText || '').replace(/\r\n/g, '\n').trim();
+  if (!clean) return '';
+  return `<lore_state>\n${clean}\n</lore_state>`;
+}
+
 export function getActiveModulesForProfile(state) {
   if (state.profile === 'tech') return [];
   if (state.profile === 'rp_lite') {
@@ -452,19 +406,23 @@ export function getActiveModulesForProfile(state) {
 export function assemblePromptPayload(stateInput, options = {}, env = process.env) {
   const state = normalizeState(stateInput);
   const prevSession = options.prevSession || null;
+  const loreBlock = state.profile !== 'tech' ? buildLoreBlock(options.loreText) : '';
   const includeSpacerDisable =
     Boolean(options.forceSpacerDisable) ||
     Boolean(prevSession && Number(prevSession.spacerMode || 0) > 0 && state.spacerMode === 0);
   const includeTechRestore =
     Boolean(options.forceTechRestore) ||
-    Boolean(state.profile === 'tech' && prevSession && prevSession.profile && prevSession.profile !== 'tech');
+    Boolean(
+      state.profile === 'tech' &&
+        prevSession &&
+        prevSession.profile &&
+        prevSession.profile !== 'tech'
+    );
 
   const blocks = [];
 
   if (state.profile === 'tech') {
-    if (includeTechRestore) {
-      blocks.push(buildTechRestoreBlock());
-    }
+    if (includeTechRestore) blocks.push(buildTechRestoreBlock());
     if (state.spacerMode > 0) {
       blocks.push(buildSpacerEnableBlock(state.spacerMode, state.delimiter));
     } else if (includeSpacerDisable) {
@@ -475,13 +433,15 @@ export function assemblePromptPayload(stateInput, options = {}, env = process.en
       systemText,
       userAnchorText: '',
       fullPreviewText: systemText,
-      badgeText: buildBadgeText(state, { isTechRestore: includeTechRestore, isSpacerStop: includeSpacerDisable }),
+      badgeText: buildBadgeText(state, {
+        isTechRestore: includeTechRestore,
+        isSpacerStop: includeSpacerDisable,
+      }),
       estimatedTokens: estimateTokens(systemText),
       activeModules: [],
     };
   }
 
-  // rp_lite 与 rp_full 公共基础块
   blocks.push(readPromptFile('sys_protocol.txt', env));
   blocks.push(readPromptFile('dm_core.txt', env));
 
@@ -490,9 +450,7 @@ export function assemblePromptPayload(stateInput, options = {}, env = process.en
       const povMap = JSON.parse(readPromptFile('mod_pov.json', env));
       const povBlock = povMap[state.pov] || povMap.hybrid;
       if (povBlock) blocks.push(String(povBlock).trim());
-    } catch {
-      // 忽略损坏的自定义 JSON
-    }
+    } catch {}
     if (state.modules.pacingAutonomy) blocks.push(readPromptFile('mod_pacing_autonomy.txt', env));
     if (state.modules.omniPhysics) blocks.push(readPromptFile('mod_omni_physics.txt', env));
     if (state.modules.proseDedup) blocks.push(readPromptFile('mod_prose_dedup.txt', env));
@@ -500,8 +458,11 @@ export function assemblePromptPayload(stateInput, options = {}, env = process.en
     if (state.modules.headerBar) blocks.push(readPromptFile('mod_header.txt', env));
     if (state.modules.preflightCot) blocks.push(readPromptFile('mod_preflight_cot.txt', env));
   } else if (state.modules.softMetaphor) {
-    // rp_lite 下独立软过审开关开启时低成本叠加
     blocks.push(readPromptFile('mod_soft_metaphor.txt', env));
+  }
+
+  if (loreBlock) {
+    blocks.push(loreBlock);
   }
 
   if (state.spacerMode > 0) {
@@ -528,7 +489,10 @@ export function assemblePromptPayload(stateInput, options = {}, env = process.en
     systemText,
     userAnchorText,
     fullPreviewText,
-    badgeText: buildBadgeText(state, { isSpacerStop: includeSpacerDisable }),
+    badgeText: buildBadgeText(state, {
+      isSpacerStop: includeSpacerDisable,
+      hasLore: Boolean(loreBlock),
+    }),
     estimatedTokens: estimateTokens(
       userAnchorText ? `${systemText}\n${userAnchorText}` : systemText
     ),
@@ -546,7 +510,9 @@ export function buildBadgeText(state, flags = {}) {
     parts.push(`rp_full (${state.pov})`);
     if (state.modules.softMetaphor) parts.push('soft');
   }
-
+  if (flags.hasLore) {
+    parts.push('lore');
+  }
   if (state.spacerMode > 0) {
     parts.push(`spacer:${state.spacerMode} ${state.delimiter}`);
   } else if (flags.isSpacerStop) {
@@ -564,10 +530,14 @@ export function buildBadgeText(state, flags = {}) {
   return parts.join(' | ');
 }
 
-export function computeConfigHash(stateInput, env = process.env) {
+export function computeConfigHash(stateInput, env = process.env, extraOptions = {}) {
   const state = normalizeState(stateInput);
   const activeModules = getActiveModulesForProfile(state);
-  const preview = assemblePromptPayload(state, {}, env);
+  const preview = assemblePromptPayload(
+    state,
+    { loreText: extraOptions.loreText || '' },
+    env
+  );
   const promptDigest = createHash('sha256')
     .update(`${preview.systemText}\n---\n${preview.userAnchorText}`)
     .digest('hex')

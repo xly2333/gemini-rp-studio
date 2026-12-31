@@ -1,3 +1,4 @@
+import { readFileSync, writeFileSync } from 'node:fs';
 import {
   MODULE_KEYS,
   VALID_ANCHOR_ROLES,
@@ -7,6 +8,16 @@ import {
   isValidDelimiter,
   normalizeProfileInput,
 } from './core_state.mjs';
+import {
+  VALID_LORE_MODES,
+  cloneSessionToNextNewChat,
+  exportSessionPreset,
+  getLoreEntry,
+  importSessionPreset,
+  resetConversationMemory,
+  resolveActiveLoreText,
+  saveLoreEntry,
+} from './lore_and_presets.mjs';
 import {
   VALID_SCOPE_MODES,
   getScopeInfo,
@@ -45,6 +56,8 @@ const ROOT_BOOL_ALIASES = {
   automitigate: 'autoMitigate',
   mitigate: 'autoMitigate',
   radar: 'autoMitigate',
+  repoguard: 'codeRepoGuard',
+  coderepoguard: 'codeRepoGuard',
 };
 
 function parseBoolArg(raw, currentVal) {
@@ -73,12 +86,17 @@ function extractCliOptions(rawArgs) {
       explicitConv = true;
       convId = '';
     } else if (a === '--conv' || a === '-c') {
+      const val = rawArgs[i + 1];
+      if (val === undefined || String(val).startsWith('--')) {
+        throw new Error('Flag --conv requires a conversation ID value');
+      }
       explicitConv = true;
-      convId = String(rawArgs[i + 1] || '').trim();
+      convId = String(val).trim();
       i += 1;
     } else if (a.startsWith('--conv=')) {
       explicitConv = true;
       convId = a.slice('--conv='.length).trim();
+      if (!convId) throw new Error('Flag --conv= requires a non-empty conversation ID');
     } else {
       positional.push(a);
     }
@@ -100,9 +118,11 @@ function extractCliOptions(rawArgs) {
 }
 
 function formatSummary(state, convId = '', forceGlobal = false, asJson = false) {
-  const payload = assemblePromptPayload(state);
+  const loreText = resolveActiveLoreText(convId, state, null, process.env, { forPreview: true });
+  const payload = assemblePromptPayload(state, { loreText });
   const paths = getStatePaths();
   const scopeInfo = getScopeInfo(convId);
+  const lore = getLoreEntry(convId);
   const enabledModules = MODULE_KEYS.filter((k) => state.modules[k]);
   const targetLabel =
     forceGlobal || scopeInfo.scopeMode === 'global'
@@ -125,11 +145,14 @@ function formatSummary(state, convId = '', forceGlobal = false, asJson = false) 
         showInlineBadge: state.showInlineBadge,
         cdpCleanerEnabled: state.cdpCleanerEnabled,
         autoMitigate: state.autoMitigate,
+        codeRepoGuard: state.codeRepoGuard,
         forceReanchorSeq: state.forceReanchorSeq,
+        loreChars: lore.text.length,
+        loreMode: lore.injectMode,
         enabledModules,
         activeModulesInProfile: payload.activeModules,
         estimatedTokens: payload.estimatedTokens,
-        stateFile: paths.stateFile,
+        dataDir: paths.dataDir,
       },
       null,
       2
@@ -139,17 +162,17 @@ function formatSummary(state, convId = '', forceGlobal = false, asJson = false) 
     payload.activeModules.length > 0 ? payload.activeModules.join(', ') : 'none';
   return [
     `[RP Studio] target=${targetLabel} | profile=${state.profile} | spacer=${state.spacerMode} (${state.delimiter}) | pov=${state.pov} | anchor=${state.anchorRole} | ~${payload.estimatedTokens} tokens`,
-    `  active_modules: ${modLabel} | softMetaphor=${state.modules.softMetaphor ? 'on' : 'off'} | autoMitigate=${state.autoMitigate ? 'on' : 'off'} | reanchor_seq=${state.forceReanchorSeq}`,
+    `  active_modules: ${modLabel} | softMetaphor=${state.modules.softMetaphor ? 'on' : 'off'} | repoGuard=${state.codeRepoGuard ? 'on' : 'off'} | lore=${lore.text.length}c (${lore.injectMode}) | reanchor_seq=${state.forceReanchorSeq}`,
     `  data_dir: ${paths.dataDir}`,
   ].join('\n');
 }
 
 function main() {
-  const { asJson, forceGlobal, convId, args } = extractCliOptions(process.argv.slice(2));
-  const cmd = (args[0] || 'status').toLowerCase();
-  const saveOpts = { forceGlobal };
-
   try {
+    const { asJson, forceGlobal, convId, args } = extractCliOptions(process.argv.slice(2));
+    const cmd = (args[0] || 'status').toLowerCase();
+    const saveOpts = { forceGlobal };
+
     if (cmd === 'status') {
       const state = loadEffectiveState(convId);
       console.log(formatSummary(state, convId, forceGlobal, asJson));
@@ -199,7 +222,7 @@ function main() {
       const keyRaw = String(args[1] || '').trim().toLowerCase();
       if (!keyRaw) {
         throw new Error(
-          `Usage: node ./scripts/ctl.mjs toggle <${MODULE_KEYS.join('|')}> [on|off]`
+          `Usage: node ./scripts/ctl.mjs toggle <${MODULE_KEYS.join('|')}|repoguard> [on|off]`
         );
       }
       const current = loadEffectiveState(convId);
@@ -212,9 +235,7 @@ function main() {
       }
       const modKey = MODULE_ALIASES[keyRaw];
       if (!modKey) {
-        throw new Error(
-          `Unknown module "${args[1]}". Valid modules: ${MODULE_KEYS.join(', ')}`
-        );
+        throw new Error(`Unknown module "${args[1]}". Valid modules: ${MODULE_KEYS.join(', ')}`);
       }
       const nextVal = parseBoolArg(args[2], current.modules[modKey]);
       const next = saveEffectiveState(
@@ -240,9 +261,7 @@ function main() {
     if (cmd === 'anchor') {
       const anchorRole = String(args[1] || '').trim().toLowerCase();
       if (!VALID_ANCHOR_ROLES.includes(anchorRole)) {
-        throw new Error(
-          `Usage: node ./scripts/ctl.mjs anchor <${VALID_ANCHOR_ROLES.join('|')}>`
-        );
+        throw new Error(`Usage: node ./scripts/ctl.mjs anchor <${VALID_ANCHOR_ROLES.join('|')}>`);
       }
       const next = saveEffectiveState(convId, { anchorRole }, process.env, saveOpts);
       console.log(formatSummary(next, convId, forceGlobal, asJson));
@@ -252,10 +271,7 @@ function main() {
     if (cmd === 'reanchor') {
       const next = saveEffectiveState(
         convId,
-        (curr) => ({
-          ...curr,
-          forceReanchorSeq: Number(curr.forceReanchorSeq || 0) + 1,
-        }),
+        (curr) => ({ ...curr, forceReanchorSeq: Number(curr.forceReanchorSeq || 0) + 1 }),
         process.env,
         saveOpts
       );
@@ -263,8 +279,67 @@ function main() {
       return;
     }
 
+    if (cmd === 'reset') {
+      const next = resetConversationMemory(convId, process.env, {
+        clearLore: args[1] === '--all',
+      });
+      console.log(formatSummary(next, convId, forceGlobal, asJson));
+      return;
+    }
+
+    if (cmd === 'clone') {
+      const { state } = cloneSessionToNextNewChat(convId);
+      console.log(formatSummary(state, '', false, asJson));
+      return;
+    }
+
+    if (cmd === 'lore') {
+      const sub = String(args[1] || 'show').toLowerCase();
+      if (sub === 'show') {
+        console.log(JSON.stringify(getLoreEntry(convId), null, 2));
+        return;
+      }
+      if (sub === 'clear') {
+        saveLoreEntry(convId, { text: '' });
+        console.log(formatSummary(loadEffectiveState(convId), convId, forceGlobal, asJson));
+        return;
+      }
+      if (sub === 'mode') {
+        const m = String(args[2] || '').toLowerCase();
+        if (!VALID_LORE_MODES.includes(m)) {
+          throw new Error(`Usage: node ./scripts/ctl.mjs lore mode <${VALID_LORE_MODES.join('|')}>`);
+        }
+        saveLoreEntry(convId, { injectMode: m });
+        console.log(formatSummary(loadEffectiveState(convId), convId, forceGlobal, asJson));
+        return;
+      }
+      saveLoreEntry(convId, { text: args.slice(1).join(' ') });
+      console.log(formatSummary(loadEffectiveState(convId), convId, forceGlobal, asJson));
+      return;
+    }
+
+    if (cmd === 'export') {
+      const bundle = exportSessionPreset(convId);
+      const outJson = `${JSON.stringify(bundle, null, 2)}\n`;
+      if (args[1]) {
+        writeFileSync(args[1], outJson, 'utf8');
+        console.log(`[RP Studio] Preset exported -> ${args[1]}`);
+      } else {
+        process.stdout.write(outJson);
+      }
+      return;
+    }
+
+    if (cmd === 'import') {
+      if (!args[1]) throw new Error('Usage: node ./scripts/ctl.mjs import <preset.json>');
+      const bundle = JSON.parse(readFileSync(args[1], 'utf8'));
+      const { state } = importSessionPreset(convId, bundle);
+      console.log(formatSummary(state, convId, forceGlobal, asJson));
+      return;
+    }
+
     throw new Error(
-      `Unknown command "${cmd}". Available commands: status, scope, profile, spacer, toggle, pov, anchor, reanchor`
+      `Unknown command "${cmd}". Commands: status, scope, profile, spacer, toggle, pov, anchor, reanchor, reset, clone, lore, export, import`
     );
   } catch (err) {
     console.error(`[RP Studio Error] ${err.message}`);

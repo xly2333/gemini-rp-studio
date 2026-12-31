@@ -2,6 +2,7 @@
 'use strict';
 
 const el = (id) => document.getElementById(id);
+let radarBound = false;
 
 function fmtNum(v, withSign = false) {
   if (v === null || v === undefined || Number.isNaN(Number(v))) return '—';
@@ -20,6 +21,31 @@ function formatTokenSourceBadge(tokenSource, radarKey) {
   return '本地分词';
 }
 
+function renderHistoryStrip(historyList) {
+  const box = el('radarHistoryStrip');
+  if (!box) return;
+  const items = Array.isArray(historyList) ? historyList : [];
+  if (items.length === 0) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  box.hidden = false;
+  box.innerHTML = '';
+  for (const item of items) {
+    const pill = document.createElement('span');
+    pill.className = 'rh-pill';
+    pill.dataset.level = item.level || 'ok';
+    const resStr =
+      item.residual !== null && item.residual !== undefined
+        ? `${fmtNum(item.residual, true)}t`
+        : '豁免';
+    pill.textContent = `#${item.stepIdx} ${resStr}`;
+    pill.title = `${item.label || item.signal} | ΔP=${fmtNum(item.deltaP, true)}t | 思考=${fmtNum(item.thinkingTokens)}t`;
+    box.appendChild(pill);
+  }
+}
+
 function renderRadarSection(snap) {
   const radar = snap?.radar || {};
   const radarKey = snap?.radarKey || { configured: false, maskedHint: '' };
@@ -36,13 +62,15 @@ function renderRadarSection(snap) {
     const bgCnt = Number(radar.backgroundMonitorCount || 0);
     const bgSuffix =
       bgCnt > 0 ? `（另有 ${bgCnt} 条后台其它窗口风控日志已隔离未触发改档）` : '';
-    detailEl.textContent = (radar.detail || '监控宿主静默审查日志与相邻轮次云端账单残差') + bgSuffix;
+    detailEl.textContent =
+      (radar.detail || '监控宿主静默审查日志与相邻轮次云端账单残差') + bgSuffix;
   }
 
   const m = radar.metrics;
   const sonarList = Array.isArray(radar.triggeredMonitors) ? radar.triggeredMonitors : [];
   el('rmDeltaP').textContent = m && m.deltaP !== null ? `${fmtNum(m.deltaP, true)}t` : '首轮/待测';
-  el('rmPrevResp').textContent = m && m.prevResponseTokens !== null ? `${fmtNum(m.prevResponseTokens)}t` : '—';
+  el('rmPrevResp').textContent =
+    m && m.prevResponseTokens !== null ? `${fmtNum(m.prevResponseTokens)}t` : '—';
   el('rmThink').textContent = m ? `${fmtNum(m.thinkingTokens)}t` : '—';
   if (sonarList.length > 0) {
     el('rmResidual').textContent = `触发 (${sonarList[0].monitor})`;
@@ -51,6 +79,8 @@ function renderRadarSection(snap) {
   } else {
     el('rmResidual').textContent = '已豁免/无';
   }
+
+  renderHistoryStrip(radar.history);
 
   const swAuto = el('swAutoMitigate');
   if (swAuto) {
@@ -94,7 +124,7 @@ function renderRadarSection(snap) {
     clearBtn.hidden = !radarKey.configured;
   }
 
-  // 顶部回滚强提醒联动：当雷达检出本楼风控/断尾时强制高亮置顶，删楼回退或恢复 +0 自动复位
+  // 唯一收口渲染顶部回滚横幅（消除与 app.js 双处写 DOM 竞态）
   const alertBox = el('rollbackAlert');
   const alertHead = el('rollbackAlertHead');
   const alertBody = el('rollbackAlertBody');
@@ -117,6 +147,9 @@ function renderRadarSection(snap) {
 }
 
 function bindRadarEvents({ apiCall, patchState, renderSnapshot, showToast }) {
+  if (radarBound) return;
+  radarBound = true;
+
   el('swAutoMitigate')?.addEventListener('change', (ev) => {
     void patchState(
       { autoMitigate: ev.target.checked },
@@ -126,7 +159,7 @@ function bindRadarEvents({ apiCall, patchState, renderSnapshot, showToast }) {
 
   el('btnRadarScan')?.addEventListener('click', async () => {
     try {
-      const snap = await apiCall('/api/radar/scan', 'POST', {});
+      const snap = await apiCall('/api/radar/scan', 'POST', {}, { isReadOnly: true });
       renderSnapshot(snap);
       showToast(`雷达扫描完成：${snap.radar?.label || '已更新'}`);
     } catch (err) {
@@ -146,9 +179,7 @@ function bindRadarEvents({ apiCall, patchState, renderSnapshot, showToast }) {
 
   el('btnToggleKeyDrawer')?.addEventListener('click', () => {
     const drawer = el('radarKeyDrawer');
-    if (drawer) {
-      drawer.hidden = !drawer.hidden;
-    }
+    if (drawer) drawer.hidden = !drawer.hidden;
   });
 
   el('btnSaveRadarKey')?.addEventListener('click', async () => {
@@ -163,7 +194,7 @@ function bindRadarEvents({ apiCall, patchState, renderSnapshot, showToast }) {
       input.value = '';
       el('radarKeyDrawer').hidden = true;
       renderSnapshot(snap);
-      showToast(`校准 Key 已加密隔离保存 (${snap.radarKey?.maskedHint || ''})`);
+      showToast(`校准 Key 已隔离保存 (${snap.radarKey?.maskedHint || ''})`);
     } catch (err) {
       showToast(err.message, true);
     }

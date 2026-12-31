@@ -37,7 +37,13 @@
   --warn-border: var(--warn-border-light);
   --warn-text: var(--warn-text-light);
 
-  @media (prefers-color-scheme: dark) {
+  color-scheme: light dark;
+  accent-color: var(--accent-color);
+  scrollbar-color: var(--border-color) transparent;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
     --bg-canvas: var(--bg-canvas-dark);
     --bg-surface: var(--bg-surface-dark);
     --bg-subtle: var(--bg-subtle-dark);
@@ -51,8 +57,10 @@
     --warn-border: var(--warn-border-dark);
     --warn-text: var(--warn-text-dark);
   }
+}
 
-  @supports (color: light-dark(white, black)) {
+@supports (color: light-dark(white, black)) {
+  :root {
     --bg-canvas: light-dark(var(--bg-canvas-light), var(--bg-canvas-dark));
     --bg-surface: light-dark(var(--bg-surface-light), var(--bg-surface-dark));
     --bg-subtle: light-dark(var(--bg-subtle-light), var(--bg-subtle-dark));
@@ -66,10 +74,6 @@
     --warn-border: light-dark(var(--warn-border-light), var(--warn-border-dark));
     --warn-text: light-dark(var(--warn-text-light), var(--warn-text-dark));
   }
-
-  color-scheme: light dark;
-  accent-color: var(--accent-color);
-  scrollbar-color: var(--border-color) transparent;
 }
 
 * {
@@ -731,6 +735,79 @@ textarea:focus-visible {
 }
 
 /* 超宽全景工作台 (>=1060px)：三栏并排铺满 */
+.radar-history {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 7px;
+}
+
+.rh-pill {
+  font-size: 10.5px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  color: var(--text-muted);
+}
+
+.rh-pill[data-level="ok"] {
+  color: var(--ok-color);
+}
+
+.rh-pill[data-level="warn"] {
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+  background: var(--warn-bg);
+}
+
+.rh-pill[data-level="danger"] {
+  border-color: #ef4444;
+  color: #ef4444;
+}
+
+.prompt-lint-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  margin-top: 6px;
+  border-radius: 6px;
+  font-size: 11px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  color: var(--ok-color);
+}
+
+.prompt-lint-bar[data-state="warn"] {
+  background: var(--warn-bg);
+  border-color: var(--warn-border);
+  color: var(--warn-text);
+}
+
+.prompt-lint-bar[data-state="error"] {
+  border-color: #ef4444;
+  color: #ef4444;
+}
+
+.lore-editor {
+  min-height: 150px;
+}
+
+.preset-section {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px solid var(--border-color);
+}
+
+.preset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-top: 6px;
+}
+
 @container shell (min-width: 1060px) {
   .shell {
     padding: 12px 16px;

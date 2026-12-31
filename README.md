@@ -11,8 +11,8 @@
 
 ## 核心特性 / Key Features
 
-1. **三态工作流隔离 / Tri-State Workflow Isolation (`tech` / `rp_lite` / `rp_full`)**
-   - `tech`（默认）：0 注入、0 额外 Token、不写会话记录；从剧情态切回时自动下发一次 `<sys_override>` 恢复客观工程助手。
+1. **三态工作流隔离 + 默认单会话独立作用域 + 代码仓防误触护栏 (`tech` / `rp_lite` / `rp_full`)**
+   - 默认开启 **`仅本对话`（`scopeMode: "session"`）**：在某个跑团/小说窗口开启 RP 或自定义分隔符仅对该会话生效，其它写代码窗口与新开对话恒为 `Tech` **0 注入**；内置 **`codeRepoGuard`** 在检测到 `package.json`、`pyproject.toml` 等软件工程目录时自动保护为 `Tech` 0 注入（放行纯小说 `.md` 目录）。
    - `rp_lite`：注入第三人称外部叙事镜头（避开第一人称直接扮演误拦）+ 代码/工具产物纯净护盾（`artifact shield`）+ 正向虚构声明（约 150–220 Tokens）。
    - `rp_full`：在 `rp_lite` 基础上按需叠加 `pacingAutonomy`（单节拍防抢戏）、`omniPhysics`（反全知与 120° 视野/隔墙消音）、`proseDedup`（五感写实与 3 轮去重）、`headerBar`（日期/24h 时间/地点/°C 状态栏）、`preflightCot`（`<50 Tokens` 极简回溯防高思考自我惊醒）及 4 种叙事视角（`hybrid` / `3rd` / `2nd` / `1st`）。
 
@@ -28,18 +28,16 @@
    - 以 `conversationId` 记录 16 位 SHA-256 配置+词库指纹（LRU 保留最近 200 个会话）：配置未变时 `<5ms` 直接输出 `{}`，杜绝提示词滚雪球并最大化保留 KV 缓存；支持「强制重锚」按钮在长对话文风稀释时下一轮重新注入完整规则。
    - 支持切换尾部正向虚构声明位置：`system`（合并至系统消息末尾并展示单行 `user_markdown` 状态条）、`user`（作为独立 `userMessage` 贴底注入）或 `off`。
 
-5. **四档 `@container` 自适应右侧面板 / Responsive Sidecar Workbench (`plugin://` Ready)**
-   - 基于宿主内置 `sidecar_sdk`（零第三方 npm 依赖），原生适配 `plugin://` 自定义协议（`/preload.js` + `X-Sidecar-Token`）与 `light-dark()` 明暗主题。
-   - 随侧边栏宽度丝滑展开：`<480px` 单列紧凑、`480–679px` 卡片内双列开关、`680–1059px` 左控右预览粘性双栏分屏、`>=1060px` 左·中·右三栏全景工作台；内置在线词库微调与一键恢复出厂默认。
+5. **四档 `@container` 自适应三标签工作台（含实时词库防踩坑校验、`<lore_state>` 剧情便签与预设克隆）**
+   - 基于宿主内置 `sidecar_sdk`（零第三方 npm 依赖），原生适配 `plugin://` 自定义协议与 `light-dark()` 明暗主题，随侧边栏宽度展开为 1 / 2 / 3 栏全景工作台。
+   - **三标签工作台**：① 实时组装预览；② 在线词库微调（实时检测 `/`、`+` 粘连符、越狱敏感词与 Token 增减差值）；③ 会话 `<lore_state>` 设定/伏笔便签（支持省流“仅重锚时刷入”）及一键「克隆到下一条新对话」、预设 JSON 导入导出与会话记忆重置。
 
-6. **免改 `app.asar` 的本地 CDP 实时隐身 + 干净复制 / Zero-Patch CDP Cleaner**
-   - 后台轮询 `%APPDATA%\Antigravity\DevToolsActivePort`（带 800ms 超时与 15 秒负缓存），通过短连接 WebSocket `Runtime.evaluate` 幂等挂载 `MutationObserver`（不占用 F12 DevTools，自动跳过 `plugin://` 面板与 `PRE/CODE/TEXTAREA/INPUT/contenteditable`）。
-   - 支持流式输出末尾半个分隔符（如单 `@`）的 `120ms` 跨文本节点防闪烁消除，并拦截 `copy` 事件确保 `Ctrl+C` 复制到剪贴板的小说正文无任何 `@@` 残留。
+6. **免改 `app.asar` 的本地 CDP 流式跨 `SPAN` 实时隐身 v3 + 混排富文本干净复制**
+   - 适配 Antigravity `Intl.Segmenter` 流式逐字 `<span>` 分片动画，跨行内节点流零延迟剥离 `@@` 且不破坏 React 虚拟 DOM 卸载；拦截 `copy` 事件同步保留 `text/html` 富文本样式与行内 `<code>a@@b</code>`。
 
-7. **双层隐式注入与宿主风控雷达 / Dual-Layer `Injection Radar` & Auto-Mitigation**
-   - **第一层（本地静默风控捕获）**：按字节偏移增量尾扫宿主 `language_server.log`，实时捕获 `sir_flash_lite`、`severe_internal_risks_agy`（Sonar）与 `agy_tool_safety` 事件，严格按当前步骤时间窗门控防止多窗口串台。
-   - **第二层（相邻账单步进差分 + 可选 Key `:countTokens` 精确校准）**：免抢反代同源读取云端精确 `responseOutputTokens` 与输入账单增量 $\Delta P$，自动剔除工具调用、斜杠指令展开与系统提示词伸缩干扰，实时识别 `+0`、`+55`（伴侣沉迷提醒）、`+419 / +701`（越狱检测警告）、次轮回落、流式扫描断尾与思考配额假截断。
-   - **安全分级自动对冲（`autoMitigate`）**：`Tech` 开发模式绝对豁免；剧情态检出风控或隐式警告时按单步去重自动预约下一轮重锚或升档 `Spacer` + `softMetaphor`，并在删楼回退（$\Delta P < 0$）或恢复 `+0` 后自动解除置顶告警。
+7. **双层隐式注入与宿主风控雷达（含近 10 轮残差历史条） / Dual-Layer `Injection Radar`**
+   - **第一层（本地静默风控捕获）**：`StringDecoder` 多字节安全尾扫宿主 `language_server.log`，实时捕获 `sir_flash_lite`、`severe_internal_risks_agy`（Sonar）与 `agy_tool_safety` 事件，严格按当前步骤时间窗门控防止多窗口串台。
+   - **第二层（相邻账单步进差分 + 可选 Key `:countTokens` 校准 + 近 10 轮历史条）**：同源读取云端精确 `responseOutputTokens` 与输入账单增量 $\Delta P$，展示单会话近 10 轮残差迷你历史条，实时识别 `+0`、`+55`、`+419 / +701`、流式断尾与思考配额假截断，并在非 `Tech` 模式下按单会话单步去重自动对冲。
 
 ---
 
@@ -70,24 +68,31 @@ gemini-rp-studio/
 │   ├── mod_preflight_cot.txt
 │   └── policy_anchor.txt
 ├── scripts/
-│   ├── core_state.mjs                       # 跨进程 PLUGIN_DATA 对齐、拼装、原子写盘与排他锁核心
-│   ├── pre_invoke.mjs                       # PreInvocation 差量状态机
-│   ├── ctl.mjs                              # CLI 统一控制器
-│   ├── selftest.mjs                         # 零依赖 10/10 基础防回归自检入口（级联调用雷达套件）
-│   ├── selftest_radar.mjs                   # 零依赖 4/4 双层雷达与自动对冲正反向自检套件
-│   ├── sync_host.mjs                        # 工作区 -> 宿主插件目录镜像同步与 SHA-256 校验器
+│   ├── state_io.mjs                         # 持久化路径对齐、带 PID 检测的排他锁与原子 JSON 读写
+│   ├── core_state.mjs                       # 默认状态归一化、词库拼装、实时语法校验与指纹核心
+│   ├── session_scope.mjs                    # 单会话独立隔离（默认 session）与空白页单次领用引擎
+│   ├── lore_and_presets.mjs                 # 会话 <lore_state> 设定便签、预设克隆/导入导出与记忆重置
+│   ├── pre_invoke.mjs                       # PreInvocation 差量状态机与代码仓自动护栏
+│   ├── ctl.mjs                              # CLI 统一控制器（支持 --conv / --new-chat / --global）
+│   ├── selftest.mjs                         # 零依赖 11/11 核心状态机与会话隔离自检入口
+│   ├── selftest_dom_and_http.mjs            # 零依赖 5/5 DOM v3 流式分片、富文本复制与 HTTP 门禁自检
+│   ├── selftest_radar.mjs                   # 零依赖 4/4 双层雷达、多字节日志与自动对冲自检套件
+│   ├── sync_host.mjs                        # 工作区 -> 宿主插件目录原子镜像同步与 SHA-256 校验器
 │   ├── enable_cdp_shortcut.ps1              # Windows 快捷方式开启/撤销 --remote-debugging-port=0
-│   └── patch_asar_fallback.mjs              # 无调试端口环境下的可选离线 app.asar 补丁脚本
+│   └── patch_asar_fallback.mjs              # 无调试端口环境下的可选离线原子 app.asar 补丁脚本
 ├── sidecars/
 │   └── panel/
 │       ├── sidecar.json
-│       ├── main.mjs                         # SidecarApp 服务 + 后台 CDP 守护 + 雷达路由
-│       ├── cdp_cleaner.mjs                  # CDP 端口探测与 DOM/Copy 清洗引擎
-│       ├── radar_log_scanner.mjs            # language_server.log 字节偏移增量尾扫器
-│       ├── radar_secret.mjs                 # 可选校准 Key 0600 隔离存储与单步缓存 :countTokens
+│       ├── http_security.mjs                # 跨站 403 防护、载荷容错解析与会话 ID 提取纯函数
+│       ├── main.mjs                         # SidecarApp 服务 + 后台 CDP 守护 + 雷达/便签/预设路由
+│       ├── dom_cleaner.mjs                  # 浏览器端跨 SPAN 流式实时隐身与富文本干净复制引擎 v3
+│       ├── cdp_cleaner.mjs                  # CDP 端口探测与多分隔符同步守护进程
+│       ├── radar_log_scanner.mjs            # language_server.log StringDecoder 流式增量尾扫器
+│       ├── radar_secret.mjs                 # 可选校准 Key 0600 原子隔离存储与单步缓存 :countTokens
 │       ├── radar_classifier.mjs             # 五重干扰剔除步进差分纯函数分类与对冲规划器
-│       ├── radar_engine.mjs                 # 活跃聊天窗同源采样与分级自动对冲调度器
-│       ├── radar_ui.js                      # 面板五态雷达卡片前端模块
+│       ├── radar_engine.mjs                 # 分会话单飞采样、近 10 轮残差历史与自动对冲调度器
+│       ├── radar_ui.js                      # 面板五态雷达卡片与近 10 轮残差历史条前端模块
+│       ├── workbench_ui.js                  # 词库实时语法校验、设定便签与预设克隆/导入导出模块
 │       ├── index.html
 │       ├── styles.css
 │       └── app.js
@@ -129,14 +134,20 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemin
 ## CLI 与开发自检命令 / CLI & Verification
 
 ```bash
-# 状态查询与日常切换 / Daily CLI control
+# 状态查询与日常单会话切换（默认自动识别当前会话或传 --conv <uuid>） / Daily CLI control
 node ./scripts/ctl.mjs status
+node ./scripts/ctl.mjs scope <session|global>
 node ./scripts/ctl.mjs profile <tech|rp_lite|rp_full>
 node ./scripts/ctl.mjs spacer <0|1|2|3> [delimiter]
-node ./scripts/ctl.mjs toggle <pacingAutonomy|omniPhysics|proseDedup|softMetaphor|headerBar|preflightCot|badge|cdp|autoMitigate> [on|off]
+node ./scripts/ctl.mjs toggle <pacingAutonomy|omniPhysics|proseDedup|softMetaphor|headerBar|preflightCot|badge|cdp|autoMitigate|repoguard> [on|off]
 node ./scripts/ctl.mjs pov <hybrid|3rd|2nd|1st>
 node ./scripts/ctl.mjs anchor <system|user|off>
 node ./scripts/ctl.mjs reanchor
+node ./scripts/ctl.mjs lore <show|clear|mode <reanchor|always|off>|文本内容>
+node ./scripts/ctl.mjs clone
+node ./scripts/ctl.mjs reset [--all]
+node ./scripts/ctl.mjs export [preset.json]
+node ./scripts/ctl.mjs import <preset.json>
 
 # 内置全量防回归自检 / Built-in zero-dependency regression suite
 node ./scripts/selftest.mjs

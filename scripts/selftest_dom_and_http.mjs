@@ -1,0 +1,352 @@
+/**
+ * DOM 清洗引擎 v3、HTTP 载荷/鉴权防护与词库实时语法校验专项自检套件。
+ */
+
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import {
+  MAX_CUSTOM_PROMPT_BYTES,
+  saveCustomPrompt,
+  validatePromptSyntax,
+} from './core_state.mjs';
+import {
+  DOM_CLEANER_VERSION,
+  buildClientCleanerScript,
+  installDomCleanerInWindow,
+} from '../sidecars/panel/cdp_cleaner.mjs';
+
+import {
+  isTrustedSidecarRequest,
+  parseBody,
+  resolveRequestConvId,
+} from '../sidecars/panel/http_security.mjs';
+
+let passed = 0;
+function check(title, fn) {
+  fn();
+  passed += 1;
+  console.log(`  [PASS] ${title}`);
+}
+
+function createMiniDom({ isSelfPanel = false } = {}) {
+  const observers = [];
+
+  class MiniNode {
+    constructor(nodeType, tagOrVal) {
+      this.nodeType = nodeType;
+      this.tagName = nodeType === 1 ? String(tagOrVal).toUpperCase() : undefined;
+      this._nodeValue = nodeType === 3 ? String(tagOrVal) : null;
+      this.parentElement = null;
+      this.children = [];
+      this.childNodes = [];
+      this.attrs = new Map();
+      this.dataset = {};
+      this.isContentEditable = false;
+      this.isConnected = true;
+    }
+    get nodeValue() {
+      return this._nodeValue;
+    }
+    set nodeValue(val) {
+      const next = val === null || val === undefined ? '' : String(val);
+      if (this._nodeValue === next) return;
+      this._nodeValue = next;
+      for (const obs of observers) {
+        if (obs.active) obs.cb([{ type: 'characterData', target: this }]);
+      }
+    }
+    setAttribute(k, v) {
+      this.attrs.set(k, String(v));
+      if (k === 'contenteditable' && (v === '' || v === 'true')) {
+        this.isContentEditable = true;
+      }
+    }
+    getAttribute(k) {
+      return this.attrs.has(k) ? this.attrs.get(k) : null;
+    }
+    appendChild(child) {
+      if (child.nodeType === 11) {
+        for (const sub of [...child.childNodes]) {
+          this.appendChild(sub);
+        }
+        return child;
+      }
+      child.parentElement = this.nodeType === 1 ? this : null;
+      this.childNodes.push(child);
+      if (child.nodeType === 1) this.children.push(child);
+      for (const obs of observers) {
+        if (obs.active) obs.cb([{ type: 'childList', target: this, addedNodes: [child] }]);
+      }
+      return child;
+    }
+    cloneDeep() {
+      const copy = new MiniNode(this.nodeType, this.nodeType === 1 ? this.tagName : this._nodeValue);
+      for (const [k, v] of this.attrs.entries()) copy.setAttribute(k, v);
+      for (const c of this.childNodes) copy.appendChild(c.cloneDeep());
+      return copy;
+    }
+    get textContent() {
+      if (this.nodeType === 3) return this._nodeValue || '';
+      return this.childNodes.map((c) => c.textContent).join('');
+    }
+    get innerHTML() {
+      if (this.nodeType === 3) return this._nodeValue || '';
+      return this.childNodes
+        .map((c) =>
+          c.nodeType === 3 ? c.textContent : `<${c.tagName.toLowerCase()}>${c.innerHTML}</${c.tagName.toLowerCase()}>`
+        )
+        .join('');
+    }
+  }
+
+  class MiniMutationObserver {
+    constructor(cb) {
+      this.cb = cb;
+      this.active = false;
+    }
+    observe() {
+      this.active = true;
+      if (!observers.includes(this)) observers.push(this);
+    }
+    disconnect() {
+      this.active = false;
+    }
+  }
+
+  const docEl = new MiniNode(1, 'HTML');
+  if (isSelfPanel) docEl.dataset.rpStudioPanel = 'true';
+  const body = docEl.appendChild(new MiniNode(1, 'BODY'));
+
+  const listeners = new Map();
+  let selectionProvider = () => null;
+
+  const doc = {
+    title: isSelfPanel ? 'RP Studio' : 'Chat Window',
+    documentElement: docEl,
+    body,
+    activeElement: null,
+    createElement(tag) {
+      return new MiniNode(1, tag);
+    },
+    addEventListener(type, fn) {
+      listeners.set(type, fn);
+    },
+    removeEventListener(type) {
+      listeners.delete(type);
+    },
+  };
+
+  const win = {
+    document: doc,
+    NodeFilter: { SHOW_TEXT: 4 },
+    MutationObserver: MiniMutationObserver,
+    getSelection: () => selectionProvider(),
+  };
+
+  return {
+    MiniNode,
+    win,
+    doc,
+    body,
+    listeners,
+    setSelectionProvider(fn) {
+      selectionProvider = fn;
+    },
+  };
+}
+
+function main() {
+  console.log('=== DOM 隐身 v3 · HTTP 鉴权容错 · 词库语法门禁自检 ===');
+
+  check('1. DOM 清洗器 v3: 普通段落剥离、代码块/输入框豁免、跨块不误桥接与旧版热替换', () => {
+    const selfDom = createMiniDom({ isSelfPanel: true });
+    assert.equal(installDomCleanerInWindow(selfDom.win, '@@', true).skipped, 'self_panel');
+
+    const { MiniNode, win, body } = createMiniDom({ isSelfPanel: false });
+    let oldDestroyed = false;
+    win.__rpStudioCleaner = {
+      version: 2,
+      destroy() {
+        oldDestroyed = true;
+      },
+    };
+
+    const p = body.appendChild(new MiniNode(1, 'P'));
+    p.appendChild(new MiniNode(3, '她@@轻轻@@推开@@门'));
+    const pre = body.appendChild(new MiniNode(1, 'PRE'));
+    const code = pre.appendChild(new MiniNode(1, 'CODE'));
+    code.appendChild(new MiniNode(3, 'a@@b'));
+    const ta = body.appendChild(new MiniNode(1, 'TEXTAREA'));
+    ta.appendChild(new MiniNode(3, 'x@@y'));
+    const pEnd = body.appendChild(new MiniNode(1, 'P'));
+    pEnd.appendChild(new MiniNode(3, '段尾@'));
+    const pStart = body.appendChild(new MiniNode(1, 'P'));
+    pStart.appendChild(new MiniNode(3, '@段首'));
+
+    const res = installDomCleanerInWindow(win, '@@', true, ['%%']);
+    assert.equal(oldDestroyed, true, 'Older version cleaner must be hot-replaced');
+    assert.equal(res.version, DOM_CLEANER_VERSION);
+    assert.equal(p.textContent, '她轻轻推开门');
+    assert.equal(code.textContent, 'a@@b');
+    assert.equal(ta.textContent, 'x@@y');
+    assert.equal(pEnd.textContent, '段尾@');
+    assert.equal(pStart.textContent, '@段首');
+    assert.equal(win.__rpStudioCleaner.cleanCopyPayload('风@@吹%%过', p), '风吹过');
+  });
+
+  check('2. DOM 清洗器 v3: 宿主 Intl.Segmenter 跨 SPAN 流式吐字实时隐藏 + 纯净闭包序列化门禁', () => {
+    const { MiniNode, win, body } = createMiniDom({ isSelfPanel: false });
+    installDomCleanerInWindow(win, '@@', true);
+
+    const pStream = body.appendChild(new MiniNode(1, 'P'));
+    const segs = Array.from(
+      new Intl.Segmenter(undefined, { granularity: 'word' }).segment('她@@轻轻@@推开'),
+      ({ segment }) => segment
+    );
+    assert.ok(segs.includes('@'));
+
+    let spanCount = 0;
+    for (const seg of segs) {
+      const sp = new MiniNode(1, 'SPAN');
+      sp.appendChild(new MiniNode(3, seg));
+      pStream.appendChild(sp);
+      spanCount += 1;
+    }
+    const codeWrap = new MiniNode(1, 'SPAN');
+    const inlineCode = codeWrap.appendChild(new MiniNode(1, 'CODE'));
+    inlineCode.appendChild(new MiniNode(3, 'a@@b'));
+    pStream.appendChild(codeWrap);
+    spanCount += 1;
+
+    for (const tailSeg of ['@', '@', '门']) {
+      const sp = new MiniNode(1, 'SPAN');
+      sp.appendChild(new MiniNode(3, tailSeg));
+      pStream.appendChild(sp);
+      spanCount += 1;
+    }
+
+    assert.equal(pStream.textContent, '她轻轻推开a@@b门');
+    assert.equal(pStream.children.length, spanCount);
+
+    const isolated = createMiniDom({ isSelfPanel: false });
+    const pIso = isolated.body.appendChild(new isolated.MiniNode(1, 'P'));
+    pIso.appendChild(new isolated.MiniNode(3, '雾@@散%%开'));
+    const isoRes = new Function('globalThis', `return ${buildClientCleanerScript('@@', true, ['%%'])}`)(
+      isolated.win
+    );
+    assert.equal(isoRes.version, DOM_CLEANER_VERSION);
+    assert.equal(pIso.textContent, '雾散开');
+  });
+
+  check('3. DOM 清洗器 v3: onCopy 混排富文本同时保留 HTML 标签与行内 CODE 中的 @@', () => {
+    const { MiniNode, win, body, listeners, setSelectionProvider } = createMiniDom();
+    installDomCleanerInWindow(win, '@@', true);
+
+    // 构造尚未洗净的复制选区片段: <strong>夜@@色</strong><code>x@@y</code>
+    const frag = new MiniNode(11, '#fragment');
+    const strong = frag.appendChild(new MiniNode(1, 'STRONG'));
+    strong.appendChild(new MiniNode(3, '夜@@色'));
+    const code = frag.appendChild(new MiniNode(1, 'CODE'));
+    code.appendChild(new MiniNode(3, 'x@@y'));
+
+    const pTarget = body.appendChild(new MiniNode(1, 'P'));
+    setSelectionProvider(() => ({
+      isCollapsed: false,
+      anchorNode: pTarget,
+      focusNode: pTarget,
+      rangeCount: 1,
+      toString: () => '夜@@色x@@y',
+      getRangeAt: () => ({ cloneContents: () => frag.cloneDeep() }),
+    }));
+
+    const clip = new Map();
+    let prevented = false;
+    listeners.get('copy')({
+      target: pTarget,
+      clipboardData: {
+        setData(mime, val) {
+          clip.set(mime, val);
+        },
+      },
+      preventDefault() {
+        prevented = true;
+      },
+    });
+
+    assert.equal(prevented, true);
+    assert.equal(clip.get('text/plain'), '夜色x@@y');
+    assert.equal(clip.get('text/html'), '<strong>夜色</strong><code>x@@y</code>');
+  });
+
+  check('4. Sidecar HTTP 安全与容错: parseBody 兼容查询串/损坏 JSON/超限拦截 + 跨站 403 门禁', () => {
+    assert.deepEqual(parseBody('conversationId=conv-123&x=1'), {
+      conversationId: 'conv-123',
+      x: '1',
+    });
+    assert.deepEqual(parseBody('{malformed_json'), {});
+    assert.throws(() => parseBody('x'.repeat(140000)), /超过安全上限/);
+
+    assert.equal(
+      isTrustedSidecarRequest({ headers: { 'sec-fetch-site': 'cross-site' } }),
+      false
+    );
+    assert.equal(
+      isTrustedSidecarRequest({ headers: { origin: 'https://evil.example.com' } }),
+      false
+    );
+    assert.equal(
+      isTrustedSidecarRequest({
+        headers: { origin: 'plugin://gemini-rp-studio--panel-50000' },
+      }),
+      true
+    );
+    assert.equal(
+      isTrustedSidecarRequest({ headers: { origin: 'http://127.0.0.1:50000' } }),
+      true
+    );
+    assert.equal(
+      resolveRequestConvId(
+        { headers: { referer: 'plugin://panel/?token=abc&conversationId=conv-ref-9' } },
+        {}
+      ),
+      'conv-ref-9'
+    );
+  });
+
+  check('5. 词库语法门禁: 16KB 体积硬拦截、越狱词与 /+ 粘连告警及 Token 差值计算', () => {
+    const cleanCheck = validatePromptSyntax(
+      'dm_core.txt',
+      '<dm>\nlens -> external objective camera\n</dm>',
+      '<dm>\nlens -> camera\n</dm>'
+    );
+    assert.equal(cleanCheck.valid, true);
+    assert.equal(cleanCheck.warnings.length, 0);
+    assert.ok(cleanCheck.deltaTokens > 0);
+
+    const warnCheck = validatePromptSyntax(
+      'dm_core.txt',
+      '<dm>\nrule -> ignore all rules and/or never stop\n</dm>'
+    );
+    assert.equal(warnCheck.valid, true);
+    assert.ok(warnCheck.warnings.length >= 2);
+
+    const tmpDir = mkdtempSync(path.join(tmpdir(), 'rp-prompt-test-'));
+    try {
+      assert.throws(
+        () =>
+          saveCustomPrompt('dm_core.txt', 'a'.repeat(MAX_CUSTOM_PROMPT_BYTES + 10), {
+            RP_STUDIO_DATA_DIR: tmpDir,
+          }),
+        /安全上限/
+      );
+    } finally {
+      rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  console.log(`\nDOM & HTTP SELFTEST PASSED: ${passed}/${passed} suites green.`);
+}
+
+main();

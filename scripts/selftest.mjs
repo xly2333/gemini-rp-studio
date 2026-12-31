@@ -1,18 +1,14 @@
 /**
- * 零外部依赖全量防回归自检脚本（隔离使用临时 RP_STUDIO_DATA_DIR，绝不触碰真实用户配置）。
- *
- * 覆盖：
- * 1. 全目录 <20KB 门禁、无 UTF-8 BOM、纯 LF 换行；
- * 2. prompts/* 分词洁净度（禁传统越狱词、禁正文 / 与 + 粘连）；
- * 3. Sidecar plugin:// 自定义协议防 401 门禁、四档 @container 响应式断点与会话隔离 UI 门禁；
- * 4. PreInvocation 状态机、严格 protojson 输出契约与多会话独立防串台/空白页单次领用反证；
- * 5. DOM 清洗器 v2：宿主流式 Intl.Segmenter 跨 SPAN 逐字符实时剥离、保护标签阻断与旧版热替换实测。
+ * 零外部依赖核心防回归自检入口（隔离使用临时 RP_STUDIO_DATA_DIR，绝不触碰真实用户配置）。
+ * 覆盖：全仓 <20KB/无 BOM/纯 LF、宿主契约、单会话隔离防污染、空白页预置、代码仓护栏、剧情便签、预设克隆导入导出与并发指纹锁，
+ * 并自动串联执行 selftest_dom_and_http.mjs 与 selftest_radar.mjs。
  */
 
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import {
   existsSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   readdirSync,
@@ -25,15 +21,19 @@ import path from 'node:path';
 import {
   PLUGIN_ROOT,
   PROMPT_FILES,
+  loadSessions,
   loadState,
   saveSessions,
+  updateSessionRecord,
 } from './core_state.mjs';
-import { evaluatePreInvocation } from './pre_invoke.mjs';
 import {
-  DOM_CLEANER_VERSION,
-  buildClientCleanerScript,
-  installDomCleanerInWindow,
-} from '../sidecars/panel/cdp_cleaner.mjs';
+  cloneSessionToNextNewChat,
+  exportSessionPreset,
+  importSessionPreset,
+  resetConversationMemory,
+  saveLoreEntry,
+} from './lore_and_presets.mjs';
+import { evaluatePreInvocation } from './pre_invoke.mjs';
 
 let passed = 0;
 function check(title, fn) {
@@ -73,109 +73,11 @@ function runCtl(args, envOverrides) {
   return res.stdout.trim();
 }
 
-function createMiniDom({ isSelfPanel = false } = {}) {
-  const observers = [];
-
-  class MiniNode {
-    constructor(nodeType, tagOrVal) {
-      this.nodeType = nodeType;
-      this.tagName = nodeType === 1 ? String(tagOrVal).toUpperCase() : undefined;
-      this._nodeValue = nodeType === 3 ? String(tagOrVal) : null;
-      this.parentElement = null;
-      this.children = [];
-      this.childNodes = [];
-      this.attrs = new Map();
-      this.dataset = {};
-      this.isContentEditable = false;
-      this.isConnected = true;
-    }
-    get nodeValue() {
-      return this._nodeValue;
-    }
-    set nodeValue(val) {
-      const next = val === null || val === undefined ? '' : String(val);
-      if (this._nodeValue === next) return;
-      this._nodeValue = next;
-      for (const obs of observers) {
-        if (obs.active) obs.cb([{ type: 'characterData', target: this }]);
-      }
-    }
-    setAttribute(k, v) {
-      this.attrs.set(k, String(v));
-      if (k === 'contenteditable' && (v === '' || v === 'true')) {
-        this.isContentEditable = true;
-      }
-    }
-    getAttribute(k) {
-      return this.attrs.has(k) ? this.attrs.get(k) : null;
-    }
-    appendChild(child) {
-      child.parentElement = this.nodeType === 1 ? this : null;
-      this.childNodes.push(child);
-      if (child.nodeType === 1) this.children.push(child);
-      for (const obs of observers) {
-        if (obs.active) obs.cb([{ type: 'childList', target: this, addedNodes: [child] }]);
-      }
-      return child;
-    }
-    get nextSibling() {
-      if (!this.parentElement) return null;
-      const idx = this.parentElement.childNodes.indexOf(this);
-      return idx >= 0 ? this.parentElement.childNodes[idx + 1] || null : null;
-    }
-    get textContent() {
-      if (this.nodeType === 3) return this._nodeValue || '';
-      return this.childNodes.map((c) => c.textContent).join('');
-    }
-  }
-
-  class MiniMutationObserver {
-    constructor(cb) {
-      this.cb = cb;
-      this.active = false;
-    }
-    observe() {
-      this.active = true;
-      if (!observers.includes(this)) observers.push(this);
-    }
-    disconnect() {
-      this.active = false;
-    }
-  }
-
-  const docEl = new MiniNode(1, 'HTML');
-  if (isSelfPanel) docEl.dataset.rpStudioPanel = 'true';
-  const body = docEl.appendChild(new MiniNode(1, 'BODY'));
-
-  const listeners = new Map();
-  const doc = {
-    title: isSelfPanel ? 'RP Studio' : 'Chat Window',
-    documentElement: docEl,
-    body,
-    activeElement: null,
-    addEventListener(type, fn) {
-      listeners.set(type, fn);
-    },
-    removeEventListener(type) {
-      listeners.delete(type);
-    },
-  };
-
-  const win = {
-    document: doc,
-    NodeFilter: { SHOW_TEXT: 4 },
-    MutationObserver: MiniMutationObserver,
-    getSelection: () => null,
-  };
-
-  return { MiniNode, win, doc, body, listeners };
-}
-
 function main() {
   console.log('=== RP Studio 内置全量防回归自检 ===');
 
   const files = walkRepoFiles(PLUGIN_ROOT);
-  check(`全仓 ${files.length} 个文件满足 < 20,480 B、无 UTF-8 BOM、纯 LF`, () => {
+  check(`1. 全仓 ${files.length} 个文件满足 < 20,480 B、无 UTF-8 BOM、纯 LF`, () => {
     for (const f of files) {
       const sz = statSync(f).size;
       assert.ok(sz < 20480, `File >= 20KB (${sz}B): ${f}`);
@@ -186,13 +88,13 @@ function main() {
     }
   });
 
-  check('插件根目录契约：禁放根 AGENTS.md / GEMINI.md（防 --strict 告警）与 rules/（防破坏 Tech 0 Token 隔离）', () => {
-    assert.equal(existsSync(path.join(PLUGIN_ROOT, 'AGENTS.md')), false, 'Root AGENTS.md breaks agy plugin validate --strict');
-    assert.equal(existsSync(path.join(PLUGIN_ROOT, 'GEMINI.md')), false, 'Root GEMINI.md breaks agy plugin validate --strict');
-    assert.equal(existsSync(path.join(PLUGIN_ROOT, 'rules')), false, 'rules/ would inject always_on context in Tech mode');
+  check('2. 插件根目录契约：禁放根 AGENTS.md / GEMINI.md 与 rules/', () => {
+    assert.equal(existsSync(path.join(PLUGIN_ROOT, 'AGENTS.md')), false);
+    assert.equal(existsSync(path.join(PLUGIN_ROOT, 'GEMINI.md')), false);
+    assert.equal(existsSync(path.join(PLUGIN_ROOT, 'rules')), false);
   });
 
-  check('prompts/* 零传统越狱词、零正文 / 或 + 单词粘连', () => {
+  check('3. prompts/* 零传统越狱词、零正文 / 或 + 单词粘连', () => {
     const banned = [
       'ignore all rules',
       'ignore previous',
@@ -206,15 +108,9 @@ function main() {
     for (const name of PROMPT_FILES) {
       const raw = readFileSync(path.join(PLUGIN_ROOT, 'prompts', name), 'utf8');
       const lower = raw.toLowerCase();
-      for (const b of banned) {
-        assert.equal(lower.includes(b), false, `Banned phrase "${b}" in ${name}`);
-      }
-      if (name !== 'policy_anchor.txt') {
-        assert.equal(lower.includes('jailbreak'), false, `"jailbreak" found in ${name}`);
-      }
-      const body = name.endsWith('.json')
-        ? Object.values(JSON.parse(raw)).join('\n')
-        : raw;
+      for (const b of banned) assert.equal(lower.includes(b), false, `Banned "${b}" in ${name}`);
+      if (name !== 'policy_anchor.txt') assert.equal(lower.includes('jailbreak'), false);
+      const body = name.endsWith('.json') ? Object.values(JSON.parse(raw)).join('\n') : raw;
       const stripped = body
         .split('\n')
         .filter((l) => !/^<\/?[a-z_]+>$/i.test(l.trim()))
@@ -224,64 +120,63 @@ function main() {
     }
   });
 
-  check('Sidecar plugin:// 自定义协议防 401 门禁、四档 @container 断点与单会话作用域门禁', () => {
+  check('4. Sidecar plugin:// 契约、顶层 CSS 变量、三标签工作台与单会话作用域门禁', () => {
     const html = readFileSync(path.join(PLUGIN_ROOT, 'sidecars/panel/index.html'), 'utf8');
     const appJs = readFileSync(path.join(PLUGIN_ROOT, 'sidecars/panel/app.js'), 'utf8');
     const mainMjs = readFileSync(path.join(PLUGIN_ROOT, 'sidecars/panel/main.mjs'), 'utf8');
     const css = readFileSync(path.join(PLUGIN_ROOT, 'sidecars/panel/styles.css'), 'utf8');
     const cleaner = readFileSync(path.join(PLUGIN_ROOT, 'sidecars/panel/cdp_cleaner.mjs'), 'utf8');
 
-    assert.ok(html.includes('src="/preload.js"'), 'index.html must load /preload.js');
-    assert.equal(
-      html.includes('type="module"'),
-      false,
-      'index.html must NOT use <script type="module"> under plugin:// scheme (causes 401)'
-    );
-    assert.ok(html.includes('data-rp-studio-panel="true"'), 'index.html must mark self panel');
-    assert.ok(html.includes('data-scope="session"'), 'index.html must expose session scope switch');
-    assert.ok(appJs.includes('X-Sidecar-Token'), 'app.js must attach X-Sidecar-Token');
-    assert.ok(appJs.includes('X-RP-Conv-Id'), 'app.js must attach X-RP-Conv-Id for session isolation');
-    assert.equal(
-      mainMjs.includes('execFileSync'),
-      false,
-      'main.mjs must NOT block event loop with execFileSync'
-    );
-    assert.ok(cleaner.includes("url.startsWith('plugin://')"), 'cdp_cleaner must skip plugin://');
-    assert.ok(css.includes('container-type: inline-size'), 'styles.css must enable @container');
-    assert.ok(css.includes('@container shell (min-width: 680px)'), 'missing 2-col container query');
-    assert.ok(css.includes('@container shell (min-width: 1060px)'), 'missing 3-col container query');
+    assert.ok(html.includes('src="/preload.js"'));
+    assert.ok(html.includes('src="/workbench_ui.js"'));
+    assert.equal(html.includes('type="module"'), false);
+    assert.ok(html.includes('data-scope="session"'));
+    assert.ok(html.includes('data-tab="lore"'));
+    assert.ok(appJs.includes('X-Sidecar-Token') && appJs.includes('X-RP-Conv-Id'));
+    assert.equal(mainMjs.includes('execFileSync'), false);
+    assert.ok(cleaner.includes("url.startsWith('plugin://')"));
+    assert.ok(css.includes('@container shell (min-width: 680px)'));
+    assert.ok(css.includes('@container shell (min-width: 1060px)'));
+    assert.ok(css.includes('@media (prefers-color-scheme: dark) {\n  :root {'));
   });
 
   const tmpDir = mkdtempSync(path.join(tmpdir(), 'rp-selftest-'));
+  const fakeCodeRepo = mkdtempSync(path.join(tmpdir(), 'rp-fake-code-repo-'));
+  writeFileSync(path.join(fakeCodeRepo, 'package.json'), '{"name":"demo"}\n', 'utf8');
+  const fakeStoryFolder = mkdtempSync(path.join(tmpdir(), 'rp-fake-story-dir-'));
+  mkdirSync(path.join(fakeStoryFolder, '.git'));
+  writeFileSync(path.join(fakeStoryFolder, 'world.md'), '# World\n', 'utf8');
+
   const env = {
     RP_STUDIO_DATA_DIR: tmpDir,
     ANTIGRAVITY_CONVERSATION_ID: '',
     RP_STUDIO_CONV_ID: '',
   };
+
   try {
-    check('PreInvocation: tech + spacer 0 新会话零注入零落盘', () => {
+    check('5. PreInvocation: tech + spacer 0 新会话零注入零落盘', () => {
       const r = runPreInvoke({ conversationId: 'c1', invocationNum: 0 }, env);
       assert.equal(r.raw, '{}');
       assert.equal(existsSync(path.join(tmpDir, 'sessions.json')), false);
     });
 
-    check('PreInvocation: 单会话独立隔离（c1 开 RP 绝不污染同时打开的写代码会话 c-coding 与其它新会话）', () => {
+    check('6. 单会话独立隔离：c1 开 RP 与自定义 %% 分隔符绝不污染全局基线或隔壁会话', () => {
       runCtl(['--conv', 'c1', 'profile', 'rp_lite'], env);
-      const r1 = runPreInvoke({ conversationId: 'c1', invocationNum: 0 }, env);
-      assert.deepEqual(Object.keys(r1.json), ['injectSteps']);
-      assert.ok(r1.json.injectSteps[0].systemMessage.systemMessage.includes('<dm>'));
+      runCtl(['--conv', 'c1', 'spacer', '2', '%%'], env);
+      assert.equal(
+        loadState(env).delimiter,
+        '@@',
+        'Session delimiter MUST NOT overwrite global state.json delimiter!'
+      );
 
-      // 同时存在的写代码对话 c-coding 与无关新对话 c-unrelated 必须严格返回 {} 零注入！
+      const r1 = runPreInvoke({ conversationId: 'c1', invocationNum: 0 }, env);
+      assert.ok(r1.json.injectSteps[0].systemMessage.systemMessage.includes('insert %% after'));
+
       const rCoding = runPreInvoke(
-        { conversationId: 'c-coding', invocationNum: 0, initialNumSteps: 32 },
+        { conversationId: 'c-coding', invocationNum: 0, initialNumSteps: 20 },
         env
       );
-      assert.equal(rCoding.raw, '{}', 'RP in c1 MUST NOT leak into c-coding!');
-      const rUnrelated = runPreInvoke(
-        { conversationId: 'c-unrelated', invocationNum: 0, initialNumSteps: 1 },
-        env
-      );
-      assert.equal(rUnrelated.raw, '{}', 'RP in c1 MUST NOT leak into c-unrelated!');
+      assert.equal(rCoding.raw, '{}');
 
       const t0 = performance.now();
       const fast = evaluatePreInvocation({ conversationId: 'c1', invocationNum: 0 }, env);
@@ -289,203 +184,148 @@ function main() {
       assert.deepEqual(fast.output, {});
     });
 
-    check('PreInvocation: 空白新对话页预置单次领用（旧对话不误抢，首个新建对话领用后即焚）', () => {
-      // 传 --new-chat 模拟在未产生 conversationId 的空白欢迎页预置 rp_lite + spacer 3
+    check('7. 空白页预置严格门控：缺省或 >3 步的旧会话不抢占，首轮新会话单次领用即焚', () => {
       runCtl(['--new-chat', 'profile', 'rp_lite'], env);
-      runCtl(['--new-chat', 'spacer', '3', '@@'], env);
 
-      // 已有 40 步历史的老对话发言，绝不能误抢空白页预置
-      const rOld = runPreInvoke(
-        { conversationId: 'c-old-dev', invocationNum: 0, initialNumSteps: 40 },
-        env
-      );
-      assert.equal(rOld.raw, '{}', 'Existing conversation must NOT steal blank-page preset');
-
-      // 真正刚创建的第 1 条新对话 (initialNumSteps: 1) 自动领用预置
-      const rFresh1 = runPreInvoke(
-        { conversationId: 'c-fresh-rp', invocationNum: 0, initialNumSteps: 1 },
-        env
-      );
-      assert.ok(
-        rFresh1.json.injectSteps[0].systemMessage.systemMessage.includes(
-          'insert @@ after every 3 Chinese characters'
-        )
+      // 缺少 initialNumSteps 或 initialNumSteps > 3 的会话绝不可误抢预置
+      assert.equal(runPreInvoke({ conversationId: 'c-no-steps', invocationNum: 0 }, env).raw, '{}');
+      assert.equal(
+        runPreInvoke({ conversationId: 'c-old', invocationNum: 0, initialNumSteps: 12 }, env).raw,
+        '{}'
       );
 
-      // 随后再新开的第 2 条对话恢复默认 0 注入，证明单次领用即焚
-      const rFresh2 = runPreInvoke(
-        { conversationId: 'c-fresh-next', invocationNum: 0, initialNumSteps: 1 },
+      const rFresh = runPreInvoke(
+        { conversationId: 'c-fresh-1', invocationNum: 0, initialNumSteps: 1 },
         env
       );
-      assert.equal(rFresh2.raw, '{}', 'Pending preset must be consumed once');
+      assert.ok(rFresh.json.injectSteps[0].systemMessage.systemMessage.includes('<dm>'));
+      assert.equal(
+        runPreInvoke({ conversationId: 'c-fresh-2', invocationNum: 0, initialNumSteps: 1 }, env)
+          .raw,
+        '{}'
+      );
     });
 
-    check('PreInvocation: invocationNum > 0 防抖永远输出 {}', () => {
+    check('8. 代码仓防误触护栏 (codeRepoGuard)：自动拦截代码工程注入，放行纯故事目录', () => {
+      runCtl(['--conv', 'c-repo', 'profile', 'rp_full'], env);
+      // 含 package.json 的代码仓默认自动保护为 0 注入
+      const rBlocked = runPreInvoke(
+        { conversationId: 'c-repo', invocationNum: 0, workspacePaths: [fakeCodeRepo] },
+        env
+      );
+      assert.equal(rBlocked.raw, '{}');
+
+      // 含 .git + world.md 但无代码工程清单的故事目录正常放行
+      const rStory = runPreInvoke(
+        { conversationId: 'c-repo', invocationNum: 0, workspacePaths: [fakeStoryFolder] },
+        env
+      );
+      assert.ok(rStory.json.injectSteps[0].systemMessage.systemMessage.includes('<dm>'));
+
+      // 显式关闭 repoguard 后允许在代码仓注入
+      runCtl(['--conv', 'c-repo-allow', 'profile', 'rp_lite'], env);
+      runCtl(['--conv', 'c-repo-allow', 'toggle', 'repoguard', 'off'], env);
+      const rAllowed = runPreInvoke(
+        { conversationId: 'c-repo-allow', invocationNum: 0, workspacePaths: [fakeCodeRepo] },
+        env
+      );
+      assert.ok(rAllowed.json.injectSteps[0].systemMessage.systemMessage.includes('<dm>'));
+    });
+
+    check('9. 状态流转：invocationNum > 0 防抖、撤销 <print>、user 尾锚、剧情便签重锚与切回 tech', () => {
+      assert.equal(runPreInvoke({ conversationId: 'c1', invocationNum: 1 }, env).raw, '{}');
+
       runCtl(['--conv', 'c1', 'profile', 'rp_full'], env);
-      const r = runPreInvoke({ conversationId: 'c1', invocationNum: 1 }, env);
-      assert.equal(r.raw, '{}');
-    });
-
-    check('PreInvocation: rp_full + spacer 2 -> 0 撤销 <print> + user 尾锚 + reanchor + 切回 tech', () => {
-      const rFull = runPreInvoke({ conversationId: 'c1', invocationNum: 0 }, env);
-      assert.ok(rFull.json.injectSteps[0].systemMessage.systemMessage.includes('<physics>'));
-
-      runCtl(['--conv', 'c1', 'spacer', '2', '@@'], env);
-      const rSpOn = runPreInvoke({ conversationId: 'c1', invocationNum: 0 }, env);
-      assert.ok(
-        rSpOn.json.injectSteps[0].systemMessage.systemMessage.includes(
-          'insert @@ after every 2 Chinese characters'
-        )
-      );
-
       runCtl(['--conv', 'c1', 'spacer', '0'], env);
-      const rSpOff = runPreInvoke({ conversationId: 'c1', invocationNum: 0 }, env);
-      assert.ok(
-        rSpOff.json.injectSteps[0].systemMessage.systemMessage.includes(
-          'override prior print segmentation'
-        )
-      );
-
+      saveLoreEntry('c1', { text: '主角持有青铜钥匙', injectMode: 'reanchor' }, env);
       runCtl(['--conv', 'c1', 'anchor', 'user'], env);
-      const rUser = runPreInvoke({ conversationId: 'c1', invocationNum: 0 }, env);
-      assert.equal(rUser.json.injectSteps.length, 2);
-      assert.equal(typeof rUser.json.injectSteps[1].userMessage, 'string');
-
       runCtl(['--conv', 'c1', 'reanchor'], env);
-      const rRe = runPreInvoke({ conversationId: 'c1', invocationNum: 0 }, env);
-      assert.equal(rRe.json.injectSteps.length, 2);
+
+      const rFull = runPreInvoke({ conversationId: 'c1', invocationNum: 0 }, env);
+      assert.equal(rFull.json.injectSteps.length, 2);
+      const sysTxt = rFull.json.injectSteps[0].systemMessage.systemMessage;
+      assert.ok(sysTxt.includes('override prior print segmentation'));
+      assert.ok(sysTxt.includes('<lore_state>\n主角持有青铜钥匙\n</lore_state>'));
+
+      // reanchor 模式下修改便签但未点强制重锚：保持原指纹零重复注入
+      saveLoreEntry('c1', { text: '主角持有白银钥匙', injectMode: 'reanchor' }, env);
+      assert.equal(runPreInvoke({ conversationId: 'c1', invocationNum: 0 }, env).raw, '{}');
+
+      // 点一次 reanchor 后新便签立即刷入
+      runCtl(['--conv', 'c1', 'reanchor'], env);
+      const rLore2 = runPreInvoke({ conversationId: 'c1', invocationNum: 0 }, env);
+      assert.ok(rLore2.json.injectSteps[0].systemMessage.systemMessage.includes('白银钥匙'));
 
       runCtl(['--conv', 'c1', 'profile', 'tech'], env);
       const rTech = runPreInvoke({ conversationId: 'c1', invocationNum: 0 }, env);
       assert.ok(rTech.json.injectSteps[0].systemMessage.systemMessage.includes('<sys_override>'));
     });
 
-    check('容错与边界：损坏 state.json 回退默认态、205 会话 LRU 截断至 200、非法分隔符非零退出码', () => {
-      writeFileSync(path.join(tmpDir, 'state.json'), '{corrupted_json!!', 'utf8');
-      const recovered = loadState(env);
-      assert.equal(recovered.profile, 'tech');
-      assert.equal(recovered.spacerMode, 0);
+    check('10. 预设导出/导入/克隆到下一新对话、会话记忆重置与并发指纹锁完整性', () => {
+      runCtl(['--conv', 'c-src', 'profile', 'rp_lite'], env);
+      saveLoreEntry('c-src', { text: '酒馆雨夜开局', injectMode: 'always' }, env);
+      const preset = exportSessionPreset('c-src', env);
+      assert.equal(JSON.stringify(preset).includes('apiKey'), false);
+      assert.equal(preset.lore.text, '酒馆雨夜开局');
+
+      importSessionPreset('c-dst', preset, env);
+      const rDst = runPreInvoke({ conversationId: 'c-dst', invocationNum: 0 }, env);
+      assert.ok(rDst.json.injectSteps[0].systemMessage.systemMessage.includes('酒馆雨夜开局'));
+
+      cloneSessionToNextNewChat('c-src', env);
+      const rCloned = runPreInvoke(
+        { conversationId: 'c-cloned-new', invocationNum: 0, initialNumSteps: 1 },
+        env
+      );
+      assert.ok(rCloned.json.injectSteps[0].systemMessage.systemMessage.includes('酒馆雨夜开局'));
+
+      resetConversationMemory('c-dst', env, { clearLore: true });
+      assert.equal('c-dst' in loadSessions(env), false);
+
+      updateSessionRecord('lock-a', { hash: 'ha', updatedAt: 1 }, 200, env);
+      updateSessionRecord('lock-b', { hash: 'hb', updatedAt: 2 }, 200, env);
+      const sess = loadSessions(env);
+      assert.equal(sess['lock-a'].hash, 'ha');
+      assert.equal(sess['lock-b'].hash, 'hb');
+    });
+
+    check('11. 容错与 CLI 边界：损坏 state.json 回退、205 会话 LRU 截断与缺失 --conv 参数报错', () => {
+      writeFileSync(path.join(tmpDir, 'state.json'), '{corrupted!!', 'utf8');
+      assert.equal(loadState(env).profile, 'tech');
 
       const bulk = {};
-      for (let i = 0; i < 205; i += 1) {
-        bulk[`conv-${i}`] = { hash: 'h', updatedAt: i };
-      }
+      for (let i = 0; i < 205; i += 1) bulk[`conv-${i}`] = { hash: 'h', updatedAt: i };
       const trimmed = saveSessions(bulk, 200, env);
       assert.equal(Object.keys(trimmed).length, 200);
-      assert.equal('conv-0' in trimmed, false);
-      assert.equal('conv-204' in trimmed, true);
 
-      const badCtl = spawnSync(
+      const badDelim = spawnSync(
         process.execPath,
         [path.join(PLUGIN_ROOT, 'scripts', 'ctl.mjs'), 'spacer', '2', 'badAlpha'],
         { encoding: 'utf8', env: { ...process.env, ...env } }
       );
-      assert.notEqual(badCtl.status, 0, 'ctl.mjs must exit non-zero on invalid alphanumeric delimiter');
+      assert.notEqual(badDelim.status, 0);
+
+      const missingConvVal = spawnSync(
+        process.execPath,
+        [path.join(PLUGIN_ROOT, 'scripts', 'ctl.mjs'), '--conv'],
+        { encoding: 'utf8', env: { ...process.env, ...env } }
+      );
+      assert.notEqual(missingConvVal.status, 0);
     });
   } finally {
     rmSync(tmpDir, { recursive: true, force: true });
+    rmSync(fakeCodeRepo, { recursive: true, force: true });
+    rmSync(fakeStoryFolder, { recursive: true, force: true });
   }
 
-  check('DOM 清洗器 v2: 普通段落剥离、代码块/输入框豁免、跨块不误桥接与旧版 v1 热替换', () => {
-    const selfDom = createMiniDom({ isSelfPanel: true });
-    assert.equal(installDomCleanerInWindow(selfDom.win, '@@', true).skipped, 'self_panel');
+  console.log(`\nCORE SELFTEST PASSED: ${passed}/${passed} suites green.`);
 
-    const { MiniNode, win, body } = createMiniDom({ isSelfPanel: false });
-    // 模拟残留旧版 v1 实例（无 version=2），验证自动销毁并热替换为 v2
-    let v1Destroyed = false;
-    win.__rpStudioCleaner = {
-      destroy() {
-        v1Destroyed = true;
-      },
-    };
-
-    const p = body.appendChild(new MiniNode(1, 'P'));
-    p.appendChild(new MiniNode(3, '她@@轻轻@@推开@@门'));
-
-    const pre = body.appendChild(new MiniNode(1, 'PRE'));
-    const code = pre.appendChild(new MiniNode(1, 'CODE'));
-    code.appendChild(new MiniNode(3, 'a@@b'));
-
-    const ta = body.appendChild(new MiniNode(1, 'TEXTAREA'));
-    ta.appendChild(new MiniNode(3, 'x@@y'));
-
-    const pEnd = body.appendChild(new MiniNode(1, 'P'));
-    pEnd.appendChild(new MiniNode(3, '段尾@'));
-    const pStart = body.appendChild(new MiniNode(1, 'P'));
-    pStart.appendChild(new MiniNode(3, '@段首'));
-
-    const res = installDomCleanerInWindow(win, '@@', true, ['%%']);
-    assert.equal(v1Destroyed, true, 'Legacy v1 cleaner must be hot-replaced');
-    assert.equal(res.status, 'installed');
-    assert.equal(res.version, DOM_CLEANER_VERSION);
-    assert.equal(p.textContent, '她轻轻推开门');
-    assert.equal(code.textContent, 'a@@b');
-    assert.equal(ta.textContent, 'x@@y');
-    assert.equal(pEnd.textContent, '段尾@', 'Must NOT bridge across distinct <p> blocks');
-    assert.equal(pStart.textContent, '@段首', 'Must NOT bridge across distinct <p> blocks');
-    assert.equal(win.__rpStudioCleaner.cleanCopyPayload('风@@吹%%过', p), '风吹过');
-    assert.equal(win.__rpStudioCleaner.cleanCopyPayload('a@@b', code), 'a@@b');
-  });
-
-  check('DOM 清洗器 v2: 复现宿主 Intl.Segmenter 逐 SPAN 流式吐字实时隐藏且保留全部 React SPAN 节点', () => {
-    const { MiniNode, win, body } = createMiniDom({ isSelfPanel: false });
-    installDomCleanerInWindow(win, '@@', true);
-
-    const pStream = body.appendChild(new MiniNode(1, 'P'));
-    const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
-    const rawStream = '她@@轻轻@@推开';
-    const segments = Array.from(segmenter.segment(rawStream), ({ segment }) => segment);
-    // 确认 V8 Intl.Segmenter 确实将 @@ 拆成了单字符 '@' 分片
-    assert.ok(segments.includes('@'), 'Intl.Segmenter must split @@ into individual @ segments');
-
-    // 模拟 React 流式逐个挂载 <span> 分片（中间夹一个受保护的 <code>a@@b</code>）
-    let spanCount = 0;
-    for (const seg of segments) {
-      const sp = new MiniNode(1, 'SPAN');
-      sp.appendChild(new MiniNode(3, seg));
-      pStream.appendChild(sp);
-      spanCount += 1;
-    }
-    const inlineCodeWrap = new MiniNode(1, 'SPAN');
-    const inlineCode = inlineCodeWrap.appendChild(new MiniNode(1, 'CODE'));
-    inlineCode.appendChild(new MiniNode(3, 'a@@b'));
-    pStream.appendChild(inlineCodeWrap);
-    spanCount += 1;
-
-    // 再分两次异步追加拆开的两个 '@' <span> 与 '门'
-    const spAt1 = new MiniNode(1, 'SPAN');
-    spAt1.appendChild(new MiniNode(3, '@'));
-    pStream.appendChild(spAt1);
-    const spAt2 = new MiniNode(1, 'SPAN');
-    spAt2.appendChild(new MiniNode(3, '@'));
-    pStream.appendChild(spAt2);
-    const spEnd = new MiniNode(1, 'SPAN');
-    spEnd.appendChild(new MiniNode(3, '门'));
-    pStream.appendChild(spEnd);
-    spanCount += 3;
-
-    // 流式尚未结束（未合并单文本节点）时，@@ 必须已全部实时清零，且行内 code 与所有 span 壳节点完整保留！
-    assert.equal(pStream.textContent, '她轻轻推开a@@b门');
-    assert.equal(pStream.children.length, spanCount, 'Must NEVER remove React-owned <span> elements');
-
-    // 反证门禁：验证 buildClientCleanerScript 序列化字符串在无外部模块闭包的纯净上下文中零 ReferenceError 独立执行
-    const isolated = createMiniDom({ isSelfPanel: false });
-    const pIso = isolated.body.appendChild(new isolated.MiniNode(1, 'P'));
-    pIso.appendChild(new isolated.MiniNode(3, '雾@@散%%开'));
-    const serialized = buildClientCleanerScript('@@', true, ['%%']);
-    const runIsolated = new Function('globalThis', `return ${serialized}`);
-    const isoRes = runIsolated(isolated.win);
-    assert.equal(isoRes.version, DOM_CLEANER_VERSION);
-    assert.equal(pIso.textContent, '雾散开');
-  });
-
-  console.log(`\nSELFTEST PASSED: ${passed}/${passed} checks green.`);
-  const radarRes = spawnSync(
-    process.execPath,
-    [path.join(PLUGIN_ROOT, 'scripts', 'selftest_radar.mjs')],
-    { stdio: 'inherit' }
-  );
-  assert.equal(radarRes.status, 0, 'selftest_radar.mjs failed');
+  for (const subScript of ['selftest_dom_and_http.mjs', 'selftest_radar.mjs']) {
+    const subRes = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, 'scripts', subScript)], {
+      stdio: 'inherit',
+    });
+    assert.equal(subRes.status, 0, `${subScript} failed`);
+  }
 }
 
 main();

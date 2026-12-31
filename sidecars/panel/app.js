@@ -59,9 +59,9 @@ function resolveConversationId() {
 const SIDECAR_TOKEN = resolveSidecarToken();
 const PANEL_CONV_ID = resolveConversationId();
 
-async function apiCall(url, method = 'GET', body = undefined) {
+async function apiCall(url, method = 'GET', body = undefined, opts = {}) {
   const upper = String(method || 'GET').toUpperCase();
-  if (upper !== 'GET') {
+  if (upper !== 'GET' && !opts.isReadOnly) {
     mutationSeq += 1;
   }
   let targetUrl = url;
@@ -79,6 +79,9 @@ async function apiCall(url, method = 'GET', body = undefined) {
     method: upper,
     headers,
   };
+  if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
+    init.signal = AbortSignal.timeout(opts.timeoutMs || 8500);
+  }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
     const payload =
@@ -127,13 +130,13 @@ function renderSnapshot(snap) {
   el('reanchorSeq').textContent = `#${state.forceReanchorSeq}`;
   el('profileHint').textContent = PROFILE_HINTS[state.profile] || '';
 
-  // 作用域隔离状态渲染
   const scopeTextEl = el('scopeStatusText');
   if (scopeTextEl) {
     if (scope.scopeMode === 'global') {
       scopeTextEl.textContent = '全局共享 · 对所有对话窗口生效';
     } else if (scope.conversationId) {
-      scopeTextEl.textContent = `独立隔离 · 仅本会话 (${scope.conversationId.slice(0, 8)})`;
+      const cloneTag = scope.hasPendingNewConv ? ' · 已预置下一新对话' : '';
+      scopeTextEl.textContent = `独立隔离 · 仅本会话 (${scope.conversationId.slice(0, 8)})${cloneTag}`;
     } else if (scope.hasPendingNewConv) {
       scopeTextEl.textContent = '新对话预置 · 下一条新建对话领用';
     } else {
@@ -143,9 +146,6 @@ function renderSnapshot(snap) {
   document.querySelectorAll('[data-scope]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.scope === scope.scopeMode);
   });
-
-  // 报错回滚提醒：开启剧情模式或插桩时展示
-  el('rollbackAlert').hidden = state.profile === 'tech' && state.spacerMode === 0;
 
   document.querySelectorAll('[data-profile]').forEach((btn) => {
     btn.classList.toggle('active', btn.dataset.profile === state.profile);
@@ -170,6 +170,9 @@ function renderSnapshot(snap) {
 
   el('swInlineBadge').checked = Boolean(state.showInlineBadge);
   el('swCdpCleaner').checked = Boolean(state.cdpCleanerEnabled);
+  if (el('swCodeRepoGuard')) {
+    el('swCodeRepoGuard').checked = Boolean(state.codeRepoGuard ?? true);
+  }
 
   document.querySelectorAll('input[data-module]').forEach((input) => {
     const key = input.dataset.module;
@@ -182,7 +185,6 @@ function renderSnapshot(snap) {
     ? `已启用 ${preview.activeModules.length} 项`
     : '预配置（切至 RP Full 生效）';
 
-  // CDP 状态展示
   const badge = el('cdpStatusBadge');
   const detail = el('cdpDetailText');
   badge.dataset.status = cdp?.portStatus || 'idle';
@@ -190,7 +192,7 @@ function renderSnapshot(snap) {
     badge.textContent = `已连接 :${cdp.port} (${cdp.connectedWindows} 窗)`;
     detail.textContent =
       cdp.connectedWindows > 0
-        ? `流式跨分片实时隐身守护中 (${cdp.connectedWindows} 视图)，复制自动剥离 ${state.delimiter}`
+        ? `流式跨分片实时隐身守护中 (${cdp.connectedWindows} 视图)，富文本复制自动剥离 ${state.delimiter}`
         : `已连接调试端口 :${cdp.port}，等待聊天视图加载`;
   } else if (cdp?.portStatus === 'paused') {
     badge.textContent = '已暂停';
@@ -213,7 +215,6 @@ function renderSnapshot(snap) {
     shortcutBtn.hidden = true;
   }
 
-  // 组装净文本预览
   const previewText =
     preview.fullPreviewText || '（当前会话为 Tech + Spacer 0 默认态，不向模型注入任何额外内容）';
   el('previewBox').textContent = previewText;
@@ -222,6 +223,11 @@ function renderSnapshot(snap) {
 
   if (window.__rpStudioRadarUi) {
     window.__rpStudioRadarUi.renderRadarSection(snap);
+  } else {
+    el('rollbackAlert').hidden = state.profile === 'tech' && state.spacerMode === 0;
+  }
+  if (window.__rpStudioWorkbenchUi) {
+    window.__rpStudioWorkbenchUi.renderLoreSection(snap);
   }
 }
 
@@ -268,21 +274,23 @@ function renderPromptSelector(keepSelection = true) {
 function syncPromptEditor() {
   const name = el('selectPromptFile').value;
   const item = promptsCatalog[name];
-  el('textareaPrompt').value = item ? item.content : '';
+  const val = item ? item.content : '';
+  el('textareaPrompt').value = val;
   el('promptStatusHint').textContent = item?.customized
-    ? '当前使用自定义覆盖版本（存于 PLUGIN_DATA）'
+    ? '当前使用自定义覆盖版（存于 PLUGIN_DATA）'
     : '当前为出厂基准词库';
+  if (window.__rpStudioWorkbenchUi) {
+    window.__rpStudioWorkbenchUi.updatePromptLintUi(name, val, item?.defaultContent || '');
+  }
 }
 
 async function refreshShortcutStatus() {
   try {
-    const data = await apiCall('/api/cdp-shortcut', 'POST', { mode: 'status' });
+    const data = await apiCall('/api/cdp-shortcut', 'POST', { mode: 'status' }, { isReadOnly: true });
     const list = data.result?.shortcuts || [];
     shortcutEnabled = list.length > 0 && list.every((s) => s.enabled);
     if (currentSnapshot) renderSnapshot(currentSnapshot);
-  } catch {
-    // 非 Windows 或无快捷方式时忽略
-  }
+  } catch {}
 }
 
 function bindEvents() {
@@ -348,6 +356,13 @@ function bindEvents() {
     void patchState({ showInlineBadge: ev.target.checked });
   });
 
+  el('swCodeRepoGuard')?.addEventListener('change', (ev) => {
+    void patchState(
+      { codeRepoGuard: ev.target.checked },
+      ev.target.checked ? '已开启代码仓 0 注入防误触护栏' : '已允许在代码工程工作区内开启剧情注入'
+    );
+  });
+
   el('swCdpCleaner').addEventListener('change', (ev) => {
     void patchState(
       { cdpCleanerEnabled: ev.target.checked },
@@ -374,7 +389,7 @@ function bindEvents() {
 
   el('btnCdpSync').addEventListener('click', async () => {
     try {
-      const snap = await apiCall('/api/cdp-sync', 'POST');
+      const snap = await apiCall('/api/cdp-sync', 'POST', {}, { isReadOnly: true });
       renderSnapshot(snap);
       showToast(`CDP 同步完成 (${snap.cdp.connectedWindows} 个聊天视图)`);
     } catch (err) {
@@ -409,6 +424,7 @@ function bindEvents() {
       });
       el('tabPanePreview').hidden = tab !== 'preview';
       el('tabPanePrompts').hidden = tab !== 'prompts';
+      if (el('tabPaneLore')) el('tabPaneLore').hidden = tab !== 'lore';
       if (tab === 'prompts' && promptFiles.length === 0) {
         void loadPromptsCatalog();
       }
@@ -435,11 +451,7 @@ function bindEvents() {
     const filename = el('selectPromptFile').value;
     const content = el('textareaPrompt').value;
     try {
-      const res = await apiCall('/api/prompts', 'POST', {
-        action: 'save',
-        filename,
-        content,
-      });
+      const res = await apiCall('/api/prompts', 'POST', { action: 'save', filename, content });
       promptsCatalog = res.prompts || {};
       renderPromptSelector(true);
       if (res.snapshot) renderSnapshot(res.snapshot);
@@ -452,10 +464,7 @@ function bindEvents() {
   el('btnResetOnePrompt').addEventListener('click', async () => {
     const filename = el('selectPromptFile').value;
     try {
-      const res = await apiCall('/api/prompts', 'POST', {
-        action: 'reset',
-        filename,
-      });
+      const res = await apiCall('/api/prompts', 'POST', { action: 'reset', filename });
       promptsCatalog = res.prompts || {};
       renderPromptSelector(true);
       if (res.snapshot) renderSnapshot(res.snapshot);
@@ -485,6 +494,14 @@ function bindEvents() {
       showToast,
     });
   }
+  if (window.__rpStudioWorkbenchUi) {
+    window.__rpStudioWorkbenchUi.bindWorkbenchEvents({
+      apiCall,
+      renderSnapshot,
+      showToast,
+      getPromptDefault: (name) => promptsCatalog[name]?.defaultContent || '',
+    });
+  }
 }
 
 async function pollStateSafely() {
@@ -494,9 +511,7 @@ async function pollStateSafely() {
     if (mutationSeq === seqBefore) {
       renderSnapshot(snap);
     }
-  } catch {
-    // 忽略后台瞬时轮询波动
-  }
+  } catch {}
 }
 
 async function boot() {

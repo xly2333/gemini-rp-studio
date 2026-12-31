@@ -1,21 +1,20 @@
 /**
  * 会话级独立状态隔离与新对话单次领用引擎 (Session Scope Engine)。
  *
- * 设计目标：
- * 1. 默认开启 `scopeMode: "session"`（仅当前会话独立生效）：在某个跑团/小说对话里开启 RP 或插桩，
- *    绝不污染同时打开的写代码对话或其它新对话（未单独开启的对话恒为 Tech + Spacer 0 零注入）。
- * 2. 支持欢迎页/新建空白对话预置 (`pendingNewConv`)：用户在未产生 conversationId 的空白页先调好档位再发首条消息时，
- *    由下一条新建会话 (initialNumSteps <= 3) 自动单次领用，不误伤已有长对话。
- * 3. 可选切换回 `scopeMode: "global"`（全局所有对话共享同一档位）。
+ * 安全保证：
+ * 1. 默认 `scopeMode: "session"`：在某对话开启 RP 或自定义分隔符仅存入 `conv_states.json`，
+ *    绝不反向污染全局 `state.json` 的 profile 或 delimiter；
+ * 2. 严格避免双文件嵌套加锁：所有对 `state.json` 的同步均在释放 `conv_states.json.lock` 后执行；
+ * 3. 空白页预置 (`pendingNewConv`) 仅允许 `initialNumSteps <= 3` 的真实新建对话单次领用。
  */
 
 import { existsSync, readFileSync } from 'node:fs';
-import path from 'node:path';
 import {
   DEFAULT_STATE,
+  getStatePaths,
   loadState,
   normalizeState,
-  resolveDataDir,
+  sanitizeConvId,
   sanitizeDelimiter,
   saveState,
   withFileLock,
@@ -27,7 +26,7 @@ const MAX_CONV_STATES = 200;
 const PENDING_NEW_CONV_TTL_MS = 30 * 60 * 1000;
 
 export function getConvStatesFilePath(env = process.env) {
-  return path.join(resolveDataDir(env), 'conv_states.json');
+  return getStatePaths(env).convStatesFile;
 }
 
 function normalizeConvStore(raw = {}) {
@@ -54,7 +53,7 @@ function normalizeConvStore(raw = {}) {
   const rawConvs =
     src.conversations && typeof src.conversations === 'object' ? src.conversations : {};
   for (const [cid, entry] of Object.entries(rawConvs)) {
-    const key = String(cid || '').trim();
+    const key = sanitizeConvId(cid, '');
     if (!key || key === 'default' || !entry || typeof entry !== 'object') continue;
     conversations[key] = {
       state: normalizeState(entry.state || entry),
@@ -80,11 +79,8 @@ function trimConversationsLru(conversations, maxEntries = MAX_CONV_STATES) {
 export function loadConvStore(env = process.env) {
   const filePath = getConvStatesFilePath(env);
   try {
-    if (!existsSync(filePath)) {
-      return normalizeConvStore({});
-    }
-    const parsed = JSON.parse(readFileSync(filePath, 'utf8'));
-    return normalizeConvStore(parsed);
+    if (!existsSync(filePath)) return normalizeConvStore({});
+    return normalizeConvStore(JSON.parse(readFileSync(filePath, 'utf8')));
   } catch {
     return normalizeConvStore({});
   }
@@ -96,11 +92,12 @@ function buildCleanSessionDefault(globalState) {
     delimiter: globalState.delimiter,
     cdpCleanerEnabled: globalState.cdpCleanerEnabled,
     showInlineBadge: globalState.showInlineBadge,
+    codeRepoGuard: globalState.codeRepoGuard,
   });
 }
 
 export function getScopeInfo(convId = '', env = process.env) {
-  const cleanId = String(convId || '').trim();
+  const cleanId = sanitizeConvId(convId, '');
   const store = loadConvStore(env);
   const concrete = Boolean(cleanId && cleanId !== 'default');
   return {
@@ -114,12 +111,8 @@ export function getScopeInfo(convId = '', env = process.env) {
   };
 }
 
-/**
- * 读取指定会话当前实际生效的配置。
- * 当 options.claimPendingNewConv === true 时（仅新会话首轮 PreInvocation），自动单次领用空白页预置配置。
- */
 export function loadEffectiveState(convId = '', env = process.env, options = {}) {
-  const cleanId = String(convId || '').trim();
+  const cleanId = sanitizeConvId(convId, '');
   const concrete = Boolean(cleanId && cleanId !== 'default');
   const globalState = loadState(env);
   const filePath = getConvStatesFilePath(env);
@@ -176,16 +169,13 @@ export function loadEffectiveState(convId = '', env = process.env, options = {})
   return buildCleanSessionDefault(globalState);
 }
 
-/**
- * 按当前作用域更新配置（session 模式下仅写入目标会话或空白页单次预置，绝不污染其它会话）。
- */
 export function saveEffectiveState(
   convId = '',
   patchOrUpdater = {},
   env = process.env,
   options = {}
 ) {
-  const cleanId = String(convId || '').trim();
+  const cleanId = sanitizeConvId(convId, '');
   const concrete = Boolean(cleanId && cleanId !== 'default');
   const forceGlobal = Boolean(options.forceGlobal);
   const filePath = getConvStatesFilePath(env);
@@ -195,25 +185,24 @@ export function saveEffectiveState(
     return saveState(patchOrUpdater, env);
   }
 
-  let globalCdpPatch = null;
-  let globalDelimFallback = null;
+  const globalBefore = loadState(env);
+  let nextGlobalCdp = null;
 
   const resultState = withFileLock(filePath, () => {
-    const globalState = loadState(env);
     const store = loadConvStore(env);
     const current = concrete
       ? store.conversations[cleanId]?.state
         ? normalizeState({
             ...store.conversations[cleanId].state,
-            cdpCleanerEnabled: globalState.cdpCleanerEnabled,
+            cdpCleanerEnabled: globalBefore.cdpCleanerEnabled,
           })
-        : buildCleanSessionDefault(globalState)
+        : buildCleanSessionDefault(globalBefore)
       : store.pendingNewConv?.state
         ? normalizeState({
             ...store.pendingNewConv.state,
-            cdpCleanerEnabled: globalState.cdpCleanerEnabled,
+            cdpCleanerEnabled: globalBefore.cdpCleanerEnabled,
           })
-        : buildCleanSessionDefault(globalState);
+        : buildCleanSessionDefault(globalBefore);
 
     const rawNext =
       typeof patchOrUpdater === 'function'
@@ -228,11 +217,9 @@ export function saveEffectiveState(
           };
 
     const next = normalizeState(rawNext);
-    if (next.cdpCleanerEnabled !== globalState.cdpCleanerEnabled) {
-      globalCdpPatch = next.cdpCleanerEnabled;
-    }
-    if (next.delimiter !== globalState.delimiter) {
-      globalDelimFallback = next.delimiter;
+    // 仅宿主级 CDP 开关同步到全局 state.json，会话自定义 delimiter 严格留在会话内防串台
+    if (next.cdpCleanerEnabled !== globalBefore.cdpCleanerEnabled) {
+      nextGlobalCdp = next.cdpCleanerEnabled;
     }
 
     if (concrete) {
@@ -254,57 +241,89 @@ export function saveEffectiveState(
     return next;
   });
 
-  if (globalCdpPatch !== null || globalDelimFallback !== null) {
-    const gPatch = {};
-    if (globalCdpPatch !== null) gPatch.cdpCleanerEnabled = globalCdpPatch;
-    if (globalDelimFallback !== null) gPatch.delimiter = globalDelimFallback;
-    saveState(gPatch, env);
+  if (nextGlobalCdp !== null) {
+    saveState({ cdpCleanerEnabled: nextGlobalCdp }, env);
   }
 
   return resultState;
+}
+
+export function stagePresetForNextNewChat(presetState, env = process.env) {
+  const filePath = getConvStatesFilePath(env);
+  const normalized = normalizeState(presetState);
+  withFileLock(filePath, () => {
+    const store = loadConvStore(env);
+    store.pendingNewConv = {
+      state: normalized,
+      stagedAt: Date.now(),
+    };
+    writeJsonAtomic(filePath, store);
+  });
+  return normalized;
+}
+
+export function clearConversationOverride(convId = '', env = process.env) {
+  const cleanId = sanitizeConvId(convId, '');
+  const concrete = Boolean(cleanId && cleanId !== 'default');
+  const filePath = getConvStatesFilePath(env);
+  return withFileLock(filePath, () => {
+    const store = loadConvStore(env);
+    let changed = false;
+    if (concrete && store.conversations[cleanId]) {
+      delete store.conversations[cleanId];
+      changed = true;
+    } else if (!concrete && store.pendingNewConv) {
+      store.pendingNewConv = null;
+      changed = true;
+    }
+    if (changed) {
+      writeJsonAtomic(filePath, store);
+    }
+    return changed;
+  });
 }
 
 export function setScopeMode(nextMode, activeConvId = '', env = process.env) {
   if (!VALID_SCOPE_MODES.includes(nextMode)) {
     throw new Error(`Invalid scopeMode "${nextMode}" (expected session|global)`);
   }
-  const cleanId = String(activeConvId || '').trim();
+  const cleanId = sanitizeConvId(activeConvId, '');
   const concrete = Boolean(cleanId && cleanId !== 'default');
   const filePath = getConvStatesFilePath(env);
+  const globalBefore = loadState(env);
+  let deferredGlobalPatch = null;
 
   withFileLock(filePath, () => {
     const store = loadConvStore(env);
-    const globalState = loadState(env);
-
     if (nextMode === 'session' && store.scopeMode === 'global') {
-      // 从全局切回单会话独立时：把原全局剧情配置收敛到当前活动会话，并将全局基线复位回 Tech 0 注入
       if (
         concrete &&
         !store.conversations[cleanId] &&
-        (globalState.profile !== 'tech' || globalState.spacerMode > 0)
+        (globalBefore.profile !== 'tech' || globalBefore.spacerMode > 0)
       ) {
         store.conversations[cleanId] = {
-          state: globalState,
+          state: globalBefore,
           updatedAt: Date.now(),
         };
       }
+      if (globalBefore.profile !== 'tech' || globalBefore.spacerMode !== 0) {
+        deferredGlobalPatch = { profile: 'tech', spacerMode: 0 };
+      }
     } else if (nextMode === 'global' && store.scopeMode === 'session' && concrete) {
-      // 从单会话切到全局共享时：若当前会话已配剧情态，将其提升为全局生效状态
       const hit = store.conversations[cleanId]?.state;
-      if (hit) {
-        saveState(hit, env);
+      if (hit && (hit.profile !== 'tech' || hit.spacerMode > 0)) {
+        deferredGlobalPatch = hit;
       }
     }
-
     store.scopeMode = nextMode;
     writeJsonAtomic(filePath, store);
   });
 
-  if (nextMode === 'session') {
-    const g = loadState(env);
-    if (g.profile !== 'tech' || g.spacerMode !== 0) {
-      saveState({ profile: 'tech', spacerMode: 0 }, env);
-    }
+  // 锁外执行全局 state.json 更新，彻底消除双文件嵌套加锁风险
+  if (deferredGlobalPatch) {
+    saveState(deferredGlobalPatch, env);
+  } else if (nextMode === 'session' && (globalBefore.profile !== 'tech' || globalBefore.spacerMode !== 0)) {
+    saveState({ profile: 'tech', spacerMode: 0 }, env);
   }
 
   return loadEffectiveState(cleanId, env);
