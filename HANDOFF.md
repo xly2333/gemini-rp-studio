@@ -1,6 +1,6 @@
 # Gemini RP Studio 交接与零上下文 AI 接手台账 (`HANDOFF.md`)
 
-> **最后更新**：2027-01-01 · **版本**：`v1.4.1`（补齐 `sidecars/panel/cdp_agent_launcher.mjs` 与 `POST /api/launch-agent` 桌面端一键切换纯净主代理按钮、`ctl.mjs agent <rp-pure|rp-worldbook|main>` CLI 子命令与 `23/23` 正反向自检；实测 `rp-pure` 首轮云端输入降至 `450 Tokens`）。
+> **最后更新**：2027-01-01 · **版本**：`v1.4.1`（`59` 仓文件 / 同步 `58` 宿主文件；补齐 `sidecars/panel/cdp_agent_launcher.mjs`、`POST /api/launch-agent` 桌面端一键无刷新切换纯净主代理、`ctl.mjs agent <rp-pure|rp-worldbook|main>` 与 `23/23` 正反向自检；实测 `rp-pure` 首轮云端输入降至 `450 Tokens`，仅保留 `manage_task` ~180t + 外层 XML 信封 ~30–80t + 通道层安全扫描器）。
 > **接手首读顺序**：① 本文件 `HANDOFF.md` → ② [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) → ③ [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) → ④ [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md) · 调研基线见 [`docs/RESEARCH_GEMINI4_AND_COMMUNITY.md`](docs/RESEARCH_GEMINI4_AND_COMMUNITY.md) 与 [`docs/decisions-injection-radar.md`](docs/decisions-injection-radar.md)。
 
 ---
@@ -51,7 +51,7 @@
 | `7d92a95` (`v1.2.1`) | 根治流式 `Intl.Segmenter` 逐字拆 `SPAN` 延迟隐藏问题（`dom_cleaner` v2）并实装默认单会话独立隔离（`session_scope.mjs`） |
 | `9a3d826` (`v1.3.0`) | 第二轮 `Carbon + High` 全量审查闭环：拆出 `state_io.mjs` / `lore_and_presets.mjs` / `http_security.mjs` / `workbench_ui.js`；实装 `dom_cleaner` v3、`codeRepoGuard`、`<lore_state>` 便签、预设克隆导入导出、词库实时语法校验与近 10 轮残差历史条 |
 | `418de23` (`v1.4.0`) | 实装官方零全局规则纯净主代理 `agents/rp-pure.md` 与 `agents/rp-worldbook.md`、`Carbon/Argon` vs `Neon` 自适应双文风、`dialogueAgency`、`cjkAntiCliche`、`innerThought` 与 `dom_decorator.mjs` v1 |
-| `v1.4.1` (当前) | 针对 `Antigravity 2.43.1 (stable)` 隐藏 `+` 菜单 `showSelector` 的实测特征，新增 `sidecars/panel/cdp_agent_launcher.mjs`、面板一键启动栏（`🤖 rp-pure` / `📖 worldbook` / `↩ 默认主代理`）与 `ctl.mjs agent` 命令，经 `Carbon + High` 独立审查闭环（`23/23` 自检全绿） |
+| `5922cd1` (`v1.4.1`, 当前) | 针对 `Antigravity 2.43.1 (stable)` 隐藏 `+` 菜单 `showSelector` 的实测特征，新增 `sidecars/panel/cdp_agent_launcher.mjs`、`POST /api/launch-agent`、面板一键启动栏（`🤖 rp-pure` / `📖 worldbook` / `↩ 默认主代理`）与 `ctl.mjs agent` 命令，经 `Carbon + High` 独立审查闭环（`59` 文件、`23/23` 自检全绿：`selftest.mjs` 12 + `selftest_dom_and_http.mjs` 7 + `selftest_radar.mjs` 4） |
 
 ---
 

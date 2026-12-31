@@ -13,7 +13,7 @@
 
 0. **零全局规则纯净扮演主代理 + 面板一键无刷新启动 / Zero-Global-Rule Pure Primary Agents (`agents/rp-pure.md` & `agents/rp-worldbook.md`)**
    - 直接点击右侧面板顶部的 **`🤖 rp-pure`** 或 **`📖 worldbook`** 按钮（或运行 `ctl.mjs agent rp-pure` / `agy --agent rp-pure`），即可零白屏切至新建对话页并在输入框左下角挂载 `🤖 rp-pure` 标签（点 **`↩ 默认主代理`** 一键恢复标准编码主智能体）。
-   - **`rp-pure`**：零工具、零全局 `AGENTS.md`、零 MCP、剔除全部默认编程提示词章节，首轮实测总输入仅 **`450 Tokens`**（省去 `~14,500+ Tokens` 无关上下文与“极简短句”干扰）；**`rp-worldbook`**：同样隔离全局规则与 MCP，仅保留 `read_file` / `write_file` / `edit_file` 与 `/rp`、`/spacer` 供读写本地世界书和存档。
+   - **`rp-pure`**：零工具、零全局 `AGENTS.md`、零 MCP、剔除全部默认编程提示词章节，首轮实测总输入仅 **`450 Tokens`**（省去 `~14,500+ Tokens` 无关上下文与“极简短句”干扰；宿主底层仅固定保留 `manage_task` ~180t、用户消息外层 `<USER_REQUEST>`/`<ADDITIONAL_METADATA>` XML 信封 ~30–80t 及通道层安全扫描器）；**`rp-worldbook`**：同样隔离全局规则与 MCP，仅保留 `read_file` / `write_file` / `edit_file` 与 `/rp`、`/spacer` 供读写本地世界书和存档。
 
 1. **三态工作流隔离 + `Carbon/Neon` 模型自适应双文风 + 代码仓护栏 (`tech` / `rp_lite` / `rp_full`)**
    - 默认开启 **`仅本对话`（`scopeMode: "session"`）**：在某个跑团/小说窗口开启 RP 或自定义分隔符仅对该会话生效，其它写代码窗口与新开对话恒为 `Tech` **0 注入**；内置 **`codeRepoGuard`** 在检测到 `package.json`、`pyproject.toml` 等软件工程目录时自动保护为 `Tech` 0 注入（放行纯小说 `.md` 目录）。
@@ -87,9 +87,9 @@ gemini-rp-studio/
 │   ├── lore_and_presets.mjs                 # 会话 <lore_state> 设定便签、预设克隆/导入导出与记忆重置
 │   ├── pre_invoke.mjs                       # PreInvocation 差量状态机与代码仓自动护栏
 │   ├── ctl.mjs                              # CLI 统一控制器（支持 --conv / --new-chat / --global）
-│   ├── selftest.mjs                         # 零依赖 11/11 核心状态机与会话隔离自检入口
-│   ├── selftest_dom_and_http.mjs            # 零依赖 5/5 DOM v3 流式分片、富文本复制与 HTTP 门禁自检
-│   ├── selftest_radar.mjs                   # 零依赖 4/4 双层雷达、多字节日志与自动对冲自检套件
+│   ├── selftest.mjs                         # 零依赖 12/12 核心状态机、纯净主代理与双文风自检入口
+│   ├── selftest_dom_and_http.mjs            # 零依赖 7/7 DOM v3、卡片装饰器 v1、CDP 启动器与 HTTP 门禁自检
+│   ├── selftest_radar.mjs                   # 零依赖 4/4 双层雷达、多字节日志与自动对冲自检套件（合计 23/23）
 │   ├── sync_host.mjs                        # 工作区 -> 宿主插件目录原子镜像同步与 SHA-256 校验器
 │   ├── enable_cdp_shortcut.ps1              # Windows 快捷方式开启/撤销 --remote-debugging-port=0
 │   └── patch_asar_fallback.mjs              # 无调试端口环境下的可选离线原子 app.asar 补丁脚本
@@ -99,7 +99,7 @@ gemini-rp-studio/
 │       ├── cdp_agent_launcher.mjs           # 桌面主窗口 CDP pushState 无刷新主代理新对话导航器
 │       ├── http_security.mjs                # 跨站 403 防护、载荷容错解析与会话 ID 提取纯函数
 │       ├── main.mjs                         # SidecarApp 服务 + 后台 CDP 守护 + launch-agent/雷达/便签/预设路由
-│       ├── dom_cleaner.mjs                  # 浏览器端跨 SPAN 流式实时隐身与富文本干净复制引擎 v3
+│       ├── dom_cleaner.mjs                  # 浏览器端跨 SPAN 流式实时隐身 v3 (CLEANER_VERSION=3) 与富文本干净复制引擎
 │       ├── dom_decorator.mjs                # 浏览器端零节点冲突纯文本状态栏/潜台词卡片装饰器 v1
 │       ├── cdp_cleaner.mjs                  # CDP 端口探测与多分隔符/装饰器单趟同步守护进程
 │       ├── radar_log_scanner.mjs            # language_server.log StringDecoder 流式增量尾扫器
@@ -183,8 +183,8 @@ agy plugin validate --strict .
 
 其他 AI 代理接手维护或二开本仓库时，请直接按以下顺序阅读（**注意：原生插件根目录禁放 `AGENTS.md`，开发红线位于 `docs/ENGINEERING_RULES.md`**）：
 
-1. [`HANDOFF.md`](HANDOFF.md) — 零上下文接手 4 条铁律（含 `core_state.mjs` 20 KB 高水位拆分预警）、全模块职责与超时/容量参数总表、提交演进史与一键验收命令。
-2. [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) — 硬性开发红线、三目录隔离拓扑与 `14/14` 防回归门禁清单。
+1. [`HANDOFF.md`](HANDOFF.md) — 零上下文接手 4 条铁律（`<20 KB` 模块边界与水位表）、全模块职责与超时/容量参数总表、提交演进史与一键验收命令。
+2. [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) — 硬性开发红线、三目录隔离拓扑与 `23/23` 防回归门禁清单。
 3. [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) — Antigravity `v2.43.1` 宿主底层契约（`protojson`、`plugin://` 鉴权、`app.asar` 与 CDP `:54517` 探活规范）。
 4. [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md) — 6 大生命周期钩子全表、`language_server.log` 本地审查捕获与相邻账单步进差分（$\Delta P - \Delta E$）数学模型。
 5. [`docs/RESEARCH_GEMINI4_AND_COMMUNITY.md`](docs/RESEARCH_GEMINI4_AND_COMMUNITY.md) & [`docs/decisions-injection-radar.md`](docs/decisions-injection-radar.md) — Gemini 4 三道防线调研基线、628 条社区实测情报与 `/grill` 架构决策记录。
@@ -193,4 +193,4 @@ agy plugin validate --strict .
 
 ## License
 
-[MIT](LICENSE) © 2026 xly2333
+[MIT](LICENSE) © 2026–2027 xly2333
