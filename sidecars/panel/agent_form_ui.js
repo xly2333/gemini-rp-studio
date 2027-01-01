@@ -225,8 +225,7 @@
         }),
       ])
     );
-    const ta = root.querySelector('textarea.prompt-editor');
-    if (ta) ta.value = draft.body || '';
+
   }
 
   function renderFormActions(root, ctx) {

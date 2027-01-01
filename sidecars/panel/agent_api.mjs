@@ -237,7 +237,10 @@ export function registerAgentRoutes(
           agents,
         });
       } catch (err) {
-        return jsonResponse({ ok: false, error: err?.message || '主代理保存失败' }, 400);
+        return jsonResponse(
+          { ok: false, error: err?.message || '主代理保存失败' },
+          err?.status === 413 ? 413 : 400
+        );
       }
     },
     'POST'
@@ -284,7 +287,10 @@ export function registerAgentRoutes(
           launch: { ...launch, presetAction },
         });
       } catch (err) {
-        return jsonResponse({ ok: false, error: err?.message || '主代理启动失败' }, 500);
+        return jsonResponse(
+          { ok: false, error: err?.message || '主代理启动失败' },
+          err?.status === 413 ? 413 : 500
+        );
       }
     },
     'POST'

@@ -1,9 +1,3 @@
-/**
- * 风控雷达纯函数诊断与分级自动对冲规划器 (Radar Classifier)：
- * 输入单次会话尾部采样、日志时间窗结果与可选精确 Token 数，
- * 执行五重干扰剔除的账单步进差分与分级自动对冲补丁计算。
- */
-
 import { estimateTokens } from '../../scripts/core_state.mjs';
 
 const DEFAULT_ENVELOPE_TOKENS = 34;
@@ -22,6 +16,16 @@ function estimateSignedCharsDelta(charDiff) {
   const n = Number(charDiff || 0);
   if (!n) return 0;
   return (n >= 0 ? 1 : -1) * Math.round(Math.abs(n) / 3.8);
+}
+
+function isMetaPresent(call) {
+  if (!call || typeof call !== 'object') return false;
+  return Boolean(
+    call.hasSystemPrompt ||
+      call.hasTools ||
+      Number(call.systemPromptChars || 0) > 0 ||
+      Number(call.toolsCount || 0) > 0
+  );
 }
 
 export function extractTurnSteps(steps, lowerIdx, currLastStepIdx) {
@@ -117,7 +121,17 @@ export function analyzeTrajectoryTurn(
   const combinedSysText = sysSteps.map((s) => s.sysText).join('\n');
   const combinedAddedText = [combinedUserText, combinedSysText].filter(Boolean).join('\n');
 
-  const hasToolStepsBetween = turnSteps.some((s) => !ALLOWED_PURE_CHAT_STEP_TYPES.has(s.type));
+  const prevIdxSet = new Set(
+    prev && Array.isArray(prev.stepIndices) && prev.stepIndices.length > 0
+      ? prev.stepIndices.map(Number).filter(Number.isFinite)
+      : prev && Number.isFinite(prev.firstStepIdx) && prev.firstStepIdx >= 0
+        ? [prev.firstStepIdx, prev.lastStepIdx].filter((n) => Number.isFinite(n) && n >= 0)
+        : []
+  );
+  const prevCallSteps = prevIdxSet.size > 0 ? steps.filter((s) => prevIdxSet.has(s.idx)) : [];
+  const hasPrevToolSteps = prevCallSteps.some((s) => !ALLOWED_PURE_CHAT_STEP_TYPES.has(s.type));
+  const hasToolStepsBetween =
+    turnSteps.some((s) => !ALLOWED_PURE_CHAT_STEP_TYPES.has(s.type)) || hasPrevToolSteps;
   const hasExpandedItems = userSteps.some((s) => s.hasExpandedItems);
   const hasMedia = userSteps.some((s) => s.hasMedia);
   const hasCompanionRefusalPhrase = respSteps.some((s) => s.hasCompanionRefusalPhrase);
@@ -140,6 +154,11 @@ export function analyzeTrajectoryTurn(
     typeof exactTurnTokens === 'number' &&
     (tokenSource === 'api_live' || tokenSource === 'api_cached');
 
+  const prevCarriedOutput = prev
+    ? Number(prev.outputTokens || 0) ||
+      (Number(prev.responseOutputTokens || 0) + Number(prev.thinkingOutputTokens || 0))
+    : 0;
+
   let envBaseline = Number(prevSessionRadar?.envelopeBaseline || DEFAULT_ENVELOPE_TOKENS);
   if (!Number.isFinite(envBaseline) || envBaseline < 20 || envBaseline > 50) {
     envBaseline = DEFAULT_ENVELOPE_TOKENS;
@@ -155,6 +174,9 @@ export function analyzeTrajectoryTurn(
     responseTokens: curr.responseOutputTokens,
     deltaP: prev ? curr.promptTokens - prev.promptTokens : null,
     prevResponseTokens: prev ? prev.responseOutputTokens : null,
+    prevOutputTokens: prev ? prevCarriedOutput : null,
+    systemPromptChars: curr.systemPromptChars,
+    toolsCount: curr.toolsCount,
     addedTextTokens: isExactApi ? exactTurnTokens : estimateTokens(combinedAddedText),
     residual: null,
     envelopeBaseline: Math.round(envBaseline),
@@ -246,12 +268,39 @@ export function analyzeTrajectoryTurn(
     );
   }
 
-  const hasToolsCountChanged =
-    typeof curr.toolsCount === 'number' &&
-    typeof prev.toolsCount === 'number' &&
-    curr.toolsCount !== prev.toolsCount;
+  const currMetaPresent = isMetaPresent(curr);
+  const prevMetaPresent = isMetaPresent(prev);
+  let prevSysChars = null;
+  let prevToolsCnt = null;
+  if (prevMetaPresent) {
+    prevSysChars = Number(prev.systemPromptChars || 0);
+    prevToolsCnt = Number(prev.toolsCount || 0);
+  } else if (
+    prevSessionRadar &&
+    Number.isFinite(prevSessionRadar.lastKnownMetaStepIdx) &&
+    prevSessionRadar.lastKnownMetaStepIdx === prev.lastStepIdx
+  ) {
+    prevSysChars =
+      prevSessionRadar.lastKnownSystemPromptChars != null
+        ? Number(prevSessionRadar.lastKnownSystemPromptChars)
+        : null;
+    prevToolsCnt =
+      prevSessionRadar.lastKnownToolsCount != null
+        ? Number(prevSessionRadar.lastKnownToolsCount)
+        : null;
+  }
 
-  if (hasToolStepsBetween || hasExpandedItems || hasMedia || hasToolsCountChanged) {
+  const bothExplicitZeroTools =
+    prev.toolsCount === 0 && curr.toolsCount === 0 && !prevMetaPresent && !currMetaPresent;
+  const hasToolsCountChanged = bothExplicitZeroTools
+    ? false
+    : currMetaPresent &&
+      prevToolsCnt !== null &&
+      typeof curr.toolsCount === 'number' &&
+      curr.toolsCount !== prevToolsCnt;
+  const hasModelChanged = Boolean(prev.model && curr.model && prev.model !== curr.model);
+
+  if (hasToolStepsBetween || hasExpandedItems || hasMedia || hasToolsCountChanged || hasModelChanged) {
     if (sonarTriggered) return sonarResult('本轮含工具/附件展开，已由宿主日志捕获风控。');
     if (hasCompanionRefusalPhrase) {
       return companionPhraseResult('本轮含工具/媒体但回复检出“无物理身体/仅为AI”拒绝特征词，需重锚第三人称镜头。');
@@ -265,8 +314,10 @@ export function analyzeTrajectoryTurn(
       : hasToolStepsBetween
         ? '本轮含工具调用返回，自动跳过输入残差差分以防假阳性。'
         : hasToolsCountChanged
-          ? `工具声明数量变化 (${prev.toolsCount} -> ${curr.toolsCount})，自动跳过输入残差差分以防假阳性。`
-          : '本轮含斜杠指令或附件展开，自动跳过输入残差差分以防假阳性。';
+          ? `工具声明数量变化 (${prevToolsCnt} -> ${curr.toolsCount})，自动跳过输入残差差分以防假阳性。`
+          : hasModelChanged
+            ? `模型切换 (${prev.model} -> ${curr.model})，自动跳过输入残差差分以防假阳性。`
+            : '本轮含斜杠指令或附件展开，自动跳过输入残差差分以防假阳性。';
     return result(
       'ok',
       hasMedia ? 'media_exempt' : 'tool_or_skill_exempt',
@@ -275,8 +326,17 @@ export function analyzeTrajectoryTurn(
     );
   }
 
-  const sysDeltaTokens = estimateSignedCharsDelta(curr.systemPromptChars - prev.systemPromptChars);
-  const rawGap = deltaP - (prev.responseOutputTokens + baseMetrics.addedTextTokens + sysDeltaTokens);
+  const bothExplicitZeroSys =
+    prev.systemPromptChars === 0 &&
+    curr.systemPromptChars === 0 &&
+    !prevMetaPresent &&
+    !currMetaPresent;
+  const sysDeltaTokens = bothExplicitZeroSys
+    ? 0
+    : currMetaPresent && prevSysChars !== null
+      ? estimateSignedCharsDelta(Number(curr.systemPromptChars || 0) - prevSysChars)
+      : 0;
+  const rawGap = deltaP - (prevCarriedOutput + baseMetrics.addedTextTokens + sysDeltaTokens);
 
   let nextEnvBaseline = envBaseline;
   if (rawGap >= 20 && rawGap <= 48 && !sonarTriggered && !hasCompanionRefusalPhrase) {
@@ -359,7 +419,7 @@ export function analyzeTrajectoryTurn(
       'ok',
       'long_input_uncalibrated',
       `正常 (长输入残差 +${residual}t · 未触发自动改档)`,
-      '单轮新增文本超 300 字时本地分词存在天然浮动，已抑制假 +55 误触（可配免费校准 Key 精确分离）。'
+      '单轮新增文本超 300 字时本地分词存在天然浮动，已抑制假 +55 误触。'
     );
   }
 
@@ -376,7 +436,7 @@ export function analyzeTrajectoryTurn(
     'ok',
     'normal',
     `正常 (+0 · 残差 ${residual >= 0 ? '+' : ''}${residual}t)`,
-    `ΔP=${deltaP}t | 上轮正文=${prev.responseOutputTokens}t | 本轮思考=${curr.thinkingOutputTokens}t`,
+    `ΔP=${deltaP}t | 上轮输出=${prevCarriedOutput}t | 本轮思考=${curr.thinkingOutputTokens}t`,
     { clearPriorAlert: true }
   );
 }
@@ -420,12 +480,7 @@ export function computeMitigationPlan(state, diagnosis) {
           anchorRole: curr.anchorRole === 'off' ? 'user' : curr.anchorRole,
           forceReanchorSeq: nextSeq,
           modules: { ...curr.modules, softMetaphor: true },
-          lastMitigation: makeMitigationRecord(
-            diagnosis,
-            sig,
-            nextSeq,
-            '检出 +419/+701 -> 已开文学隐喻并重锚'
-          ),
+          lastMitigation: makeMitigationRecord(diagnosis, sig, nextSeq, '检出 +419/+701 -> 已开文学隐喻并重锚'),
         };
       },
     };
@@ -441,12 +496,7 @@ export function computeMitigationPlan(state, diagnosis) {
           ...curr,
           spacerMode: nextSpacer,
           modules: { ...curr.modules, softMetaphor: true },
-          lastMitigation: makeMitigationRecord(
-            diagnosis,
-            sig,
-            Number(curr.forceReanchorSeq || 0),
-            `检出风控/断尾 -> 已开 Spacer ${nextSpacer} + 文学隐喻`
-          ),
+          lastMitigation: makeMitigationRecord(diagnosis, sig, Number(curr.forceReanchorSeq || 0), `检出风控/断尾 -> 已开 Spacer ${nextSpacer} + 文学隐喻`),
         };
       },
     };
@@ -462,12 +512,7 @@ export function computeMitigationPlan(state, diagnosis) {
         return {
           ...curr,
           modules: { ...curr.modules, preflightCot: true },
-          lastMitigation: makeMitigationRecord(
-            diagnosis,
-            sig,
-            Number(curr.forceReanchorSeq || 0),
-            summary
-          ),
+          lastMitigation: makeMitigationRecord(diagnosis, sig, Number(curr.forceReanchorSeq || 0), summary),
         };
       },
     };

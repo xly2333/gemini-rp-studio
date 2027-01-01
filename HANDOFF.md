@@ -1,6 +1,6 @@
 # Gemini RP Studio 交接与零上下文 AI 接手台账 (`HANDOFF.md`)
 
-> **最后更新**：2027-01-01 · **版本**：`v1.6.0`（`71` 仓文件 / 同步 `70` 宿主文件；经 3 路 Gemini AI Studio Neon XHigh 全仓审计并一次性清零全部 1 项 P0、16 项 P1、18 项 P2 与高价值 P3 缺陷：补齐工坊 `rules`/`skills`/`hooks` 路径白名单与凭据脱敏、拆出 `agent_markdown.mjs` / `radar_probe.mjs` / `agent_form_ui.js` 并拆减 `HOST_CONTRACTS_AND_ARCHITECTURE.md` 消除 20 KB 爆仓预警、加固防 ABA 文件锁与瞬态读错防清表、修复两阶段代码仓防偷领/富文本跨段保换行复制/便签防轮询清草稿/HTTP 413 与防误删 Key/雷达 5 项真 Bug/Windows Node 24 ASAR 与快捷方式脚本，新增 `selftest_v160.mjs` 合计 **`32/32`** 全量正反向自检全绿）。
+> **最后更新**：2027-01-01 · **版本**：`v1.6.1`（`72` 仓文件 / 同步 `71` 宿主文件；真机轨迹实证闭环 + 3 路 Gemini Carbon 全仓复检加固：根治 Antigravity `2.43.1` 宿主 4 项真机契约差异——① 历史 `generatorMetadata` 裁剪 `systemPrompt`/`tools` 致盲差分、② 上轮 `prev.stepIndices` 工具步跨轮漏判、③ `prev.outputTokens` 含思考 Token 结转计费导致高思考纯对话误报 `+419/+701`、④ 跨模型切换豁免；修复 `sync_host.mjs` 先写 `plugin.json` 重载竞态与 7 项 P1/P2 边角加固，新增 `selftest_v161.mjs` 合计 **`38/38`** 全量自检全绿）。
 > **接手首读顺序**：① 本文件 `HANDOFF.md` → ② [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) → ③ [`docs/AGENT_STUDIO_GUIDE.md`](docs/AGENT_STUDIO_GUIDE.md) → ④ [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) → ⑤ [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md)。
 
 ---
@@ -11,7 +11,7 @@
    - 本仓库根目录即 Antigravity 原生插件包（含 `plugin.json`）。根目录放 `AGENTS.md` 会被 `agy plugin validate --strict` 判为警告失败；放入 `rules/AGENTS.md` 则会作为全局常驻规则注入用户所有开发会话，破坏 `Tech` 模式 **0 Token 零打扰**承诺。开发规约统一写在 [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md)。
 2. **20 KB (`20,480 B`) 单文件硬门禁与当前水位分布**：
    - 全仓文件受 `.git/hooks/pre-commit`（拦截 `>=20480 B`、UTF-8 BOM、CRLF 与凭证前缀）与 `scripts/selftest.mjs` 双重校验，必须为 **无 BOM UTF-8 + 纯 LF (`\n`) + `< 20,480 B`**，且禁建 `.github/workflows/`（本机静默 PAT 无 `workflow` scope）。
-   - 当前最高水位（全部 `< 20,000 B`）：`scripts/selftest_radar.mjs` (`19,981 B`)、`sidecars/panel/app.js` (`19,474 B`)、`scripts/selftest_dom_and_http.mjs` (`19,478 B`)、`sidecars/panel/index.html` (`18,817 B`)、`sidecars/panel/main.mjs` (`18,782 B`)；原超胖文件均已拆分瘦身（`agent_factory.mjs` `15.8 KB` + `agent_markdown.mjs` `12.7 KB`、`agent_studio_ui.js` `12.8 KB` + `agent_form_ui.js` `13.3 KB`、`radar_engine.mjs` `17.5 KB` + `radar_probe.mjs` `5.9 KB`、`HOST_CONTRACTS_AND_ARCHITECTURE.md` `17.8 KB`）。
+   - 当前最高水位（全部 `< 20,480 B`）：`sidecars/panel/radar_classifier.mjs` (`20,137 B`)、`scripts/selftest_radar.mjs` (`19,980 B`)、`scripts/selftest_dom_and_http.mjs` (`19,478 B`)、`sidecars/panel/app.js` (`19,476 B`)、`sidecars/panel/radar_engine.mjs` (`19,141 B`)、`sidecars/panel/main.mjs` (`19,092 B`)；后续若扩充 `radar_classifier.mjs` 或 `selftest_radar.mjs` 务必拆新模块/新测试文件。
 3. **三目录拓扑与测试物理隔离**：
    - 改代码在工作区 `D:\AI\workspaces\gemini-rp-studio`；改完必须运行 `node ./scripts/sync_host.mjs` 原子镜像同步至宿主目录 `C:\Users\Administrator\.gemini\config\plugins\gemini-rp-studio`；
    - 用户真实运行数据位于外部 `C:\Users\Administrator\.gemini\antigravity\plugin_data\gemini-rp-studio\`（`state.json`、`conv_states.json`、`sessions.json`、`lore.json`、`custom_agents.json`、`radar_secret.json`、`prompts/`）；**任何测试必须显式设置 `RP_STUDIO_DATA_DIR=<临时目录>`，严禁触碰正式 `PLUGIN_DATA`**。
@@ -39,7 +39,7 @@
 | `sidecars/panel/{index.html,styles.css,app.js,radar_ui.js,workbench_ui.js}` | 四档 `@container` 自适应四标签工作台（含防连点、草稿脏保护与浅色高对比度令牌） | 含 `loreDirty` 防 4s 轮询清草稿、`applySeq` 防快慢乱序覆盖、失败回滚控件、`--danger-color`/`--sonar-color` `light-dark()` 令牌及 14 词库在线微调 |
 | `scripts/{context_catalog,context_inventory,agent_context_attach,agent_markdown,agent_factory}.mjs` | 初始上下文脱敏盘点、路径白名单安全校验、Windows `~/` + 可逆托管内联与 `~/.gemini/config/agents/*.md` 工厂 | `rules`/`skills`/`hooks` 严守 `inventory` 白名单与防符号链接读盘；`yamlScalar` 严格引号防破坏/篡改凭据；磁盘托管标记权威防覆盖外部代理；`excludeDefaultComponents: true` 下 `skills` 存 `# rp-studio-skills` 注释消宿主日志噪音 |
 | `sidecars/panel/{agent_api,agent_inventory_ui,agent_form_ui,agent_studio_ui,agent_studio.css}` | 第 4 标签页「主代理工坊 + 初始上下文全景」、动态顶栏启动胶囊与 REST 接口 | 暴露 `getCachedLaunchableAgents`（1.5s TTL）；未知 `action` 返 `400`；删代理固定 `selectedId` + 二次确认；补 `/` 菜单 `inheritCustomizations` 说明提示 |
-| `scripts/{selftest,selftest_dom_and_http,selftest_radar,selftest_agents,selftest_v160,sync_host}.mjs` | 零依赖 `32/32` 正反向自检套件与 `70` 文件差异原子镜像同步器 | 强制使用临时隔离目录，含 `v1.6.0` P0/P1 全闭环回归、`agy plugin validate --strict` 校验与宿主违禁残留/嵌套空目录清理 |
+| `scripts/{selftest,selftest_dom_and_http,selftest_radar,selftest_agents,selftest_v160,selftest_v161,sync_host}.mjs` | 零依赖 `38/38` 正反向自检套件与 `71` 文件差异原子镜像同步器（严格末写 `hooks.json`/`plugin.json`） | 强制使用临时隔离目录，含 `v1.6.0` 安全审计回归、`v1.6.1` 真机轨迹与同步顺序回归、`agy plugin validate --strict` 校验与宿主违禁残留清理 |
 
 ---
 
@@ -58,7 +58,8 @@
 | `v1.5.2` | 根治 Windows 盘符路径（`C:/...`）触发宿主 `customization.go` / `discovery.go` 静默丢弃 `rules`/`skills` 与 `excludeDefaultComponents: true` 裁掉默认 `<user_rules>`/`<skills>` 模板及内联规则 `# ` 一级标题切裂 XML 的问题：拆出 `scripts/agent_context_attach.mjs`（`~/` 序列化、可逆托管内联块、`demoteMarkdownH1`、`# rp-studio-rules` 无索引恢复）、升级 `readSkillMeta` YAML 块标量解析并新增 `selftest_agents.mjs` 第 5 组回归（`28/28` 全绿） |
 | `v1.5.3` | 中文化 `agents/rp-pure.md`、`agents/rp-worldbook.md` 描述及 `plugin.json` 摘要，并同步升级 GitHub 主页 `README.md` 全量功能介绍 |
 | `v1.5.4` | 移除低效且占常驻 `<skills>` 上下文的 `skills/rp` 与 `skills/spacer` 斜杠技能及 `plugin.json` `suggestedPrompts`（桌面端统一用右侧面板 0 延迟 0 Token 操控，保留 `scripts/ctl.mjs` 终端备用），同步清理 `agents/rp-worldbook.md` 引用并在 `selftest.mjs` 与 `sync_host.mjs` 加固无 `skills/` 断言与目录清理 |
-| `v1.6.0` (当前) | 3 路 Gemini 全仓安全与工程审计闭环清零：修复 P0 工坊路径白名单与凭据全脱敏、全部 16 项 P1 与 18 项 P2（防 ABA 文件锁、两阶段代码仓防偷领、`yamlScalar` 加固、磁盘托管标记权威、防冲突托管块、HTTP 413 与防误删 Key、富文本跨段保换行复制、便签防 4s 轮询清空、单飞排队、Node 24 ASAR 与快捷方式脚本、雷达 5 项核心真 Bug、前端防乱序/防误删与 `/` 菜单提示），拆出 `agent_markdown.mjs` / `radar_probe.mjs` / `agent_form_ui.js` 并拆减 `HOST_CONTRACTS_AND_ARCHITECTURE.md`，新增 `selftest_v160.mjs` 实现 **`32/32`** 自检全绿 |
+| `v1.6.0` | 3 路 Gemini 全仓安全与工程审计闭环清零：修复 P0 工坊路径白名单与凭据全脱敏、全部 16 项 P1 与 18 项 P2，拆出 `agent_markdown.mjs` / `radar_probe.mjs` / `agent_form_ui.js` 并新增 `selftest_v160.mjs`（`32/32` 全绿） |
+| `v1.6.1` (当前) | 真机轨迹实证 + 3 路 Gemini Carbon 全仓复检修复：处理宿主历史 `generatorMetadata` 裁剪 `systemPrompt`/`tools`（`sessionTrackers` 跨轮记忆真实基线）、`prev.stepIndices` 跨轮工具步豁免、`prev.outputTokens` 思考结转计费与跨模型切换豁免；`sync_host.mjs` 严格最后落盘 `hooks.json`/`plugin.json` 消除热重载竞态；补齐 `/api/cdp-sync` 强制绕过负缓存、`/api/radar/mitigate` 严绑会话、`/api/agents` `413` 透传、`ctl.mjs` 环境变量清洗与前端防乱序 Toast；新增 `selftest_v161.mjs` 实现 **`38/38`** 自检全绿 |
 
 ---
 

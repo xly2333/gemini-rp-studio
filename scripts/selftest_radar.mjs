@@ -33,7 +33,7 @@ function makeCall({
   lastIdx,
   promptTokens,
   responseOutputTokens = 120,
-  thinkingOutputTokens = 40,
+  thinkingOutputTokens = 0,
   outputTokens = null,
   systemPromptChars = 4000,
 }) {

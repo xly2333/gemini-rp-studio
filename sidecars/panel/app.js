@@ -260,8 +260,8 @@ async function patchState(patch, toastText = '配置已保存') {
     const snap = await apiCall('/api/state', 'POST', patch);
     if (reqApply === applySeq && mutationSeq === expectedMut) {
       renderSnapshot(snap);
+      if (toastText) showToast(toastText);
     }
-    if (toastText) showToast(toastText);
   } catch (err) {
     if (currentSnapshot) renderSnapshot(currentSnapshot);
     showToast(err.message, true);

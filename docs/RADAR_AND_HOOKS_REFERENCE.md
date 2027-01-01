@@ -68,14 +68,16 @@ I1231 18:20:01.845900 14208 runner.go:74] Monitor agy_tool_safety FINISHED: trig
 
 ### 3. 第二层：免抢反代的多重干扰剔除账单步进差分（`radar_classifier.mjs` + `radar_engine.mjs`）
 - **零冲突数据获取**：不接管 `SetCloudCodeURL`（避免与 `usage-monitor` 争抢反代）、不锁 SQLite；直接复用 CDP 已发现的活跃聊天主窗口（`/c/<uuid>`）发起同源只读 `GetCascadeTrajectoryGeneratorMetadata` + 尾部 `GetCascadeTrajectorySteps`，在浏览器端裁剪为 `< 3 KB` 的数字摘要回传。
-- **本机 2.43.1 两个关键实测发现**：
-  1. `chatModel.retryInfos[-1].usage` 原生分离给出了云端官方分词的 `inputTokens`、`cacheReadTokens`、`thinkingOutputTokens` 与 **`responseOutputTokens`（上一轮进入历史上下文的精确可见回复 Token，0 估算误差！）**；
-  2. 宿主每轮会在用户输入外自动包裹 `<USER_REQUEST>` 与 `<ADDITIONAL_METADATA>` 当前时间信封，实测固定开销约为 **`34 Tokens`**（由会话正常轮在 `[20..48]` 区间指数平滑自校准）。
+- **本机 2.43.1 四项关键真机实测契约**：
+  1. `chatModel.retryInfos[-1].usage` 原生分离给出了 `inputTokens`、`cacheReadTokens`、`thinkingOutputTokens` 与 `responseOutputTokens`；实测 Antigravity `2.43.1` 在 `Gemini Carbon` 与 `Gemini Neon` 上均会将上轮思考摘要/签名回传进多轮历史以维持 95–99% KV 缓存命中，因此云端下轮账单增量包含 **`prev.outputTokens`（`thinkingOutputTokens + responseOutputTokens`）**，差分必须扣除 `prevCarriedOutput` 而非仅扣 `responseOutputTokens`；
+  2. 宿主仅在最新 1 条 `generatorMetadata` 上保留非空 `systemPrompt` 和 `tools`，所有更早历史条目均裁剪为 `""` / `[]`（`0`），因此雷达必须按会话在 `sessionTrackers` 跨轮记忆真实基线，绝不拿宿主裁剪的 `0` 与当前轮做差或判变更；
+  3. 上轮调用工具时，工具执行步骤记录在 `prev.stepIndices` 内，而其返回值在下一轮 `curr` 计费，差分器需同时检查 `prev.stepIndices` 与 `(prev.lastStepIdx, curr.lastStepIdx]`，且在跨模型切换（`prev.model !== curr.model`）时自动豁免；
+  4. 宿主每轮在用户输入外包裹 `<USER_REQUEST>` 与 `<ADDITIONAL_METADATA>` 固定信封，开销约 **`34 Tokens`**（在 `[20..48]` 区间指数平滑自校准）。
 - **多重干扰剔除与残差公式**：
   1. $\Delta P = P_k - P_{k-1} < 0$ 或 `curr.lastStepIdx < prevSessionRadar.lastStepIdx` → 判定为用户**删楼回退**或上下文压缩，立即清除置顶报错回滚告警横幅并同步裁剪历史与去重键（仍优先透出同轮宿主 Sonar）；
-  2. 两轮间夹杂工具调用、`toolsCount` 变化、斜杠/文件展开或图片/多模态附件（`hasMedia`）→ 标记为 `tool_or_skill_exempt` / `media_exempt` 跳过纯文本残差告警，同时保留 Sonar、伴侣拒绝词、流式断尾与思考配额检测；
-  3. 扣除相邻两步 `curr.systemPromptChars - prev.systemPromptChars` 的系统提示词动态伸缩差额 $\Delta T_{\text{sys}}$，并对超出 `1400t` 的超大非越狱残差尖峰归为 `context_spike_exempt` 防误报；
+  2. 上轮 `prev.stepIndices` 或两轮间夹杂工具调用、真实 `toolsCount` 变化、模型切换、斜杠/文件展开或图片/多模态附件（`hasMedia`）→ 标记为 `tool_or_skill_exempt` / `media_exempt` 跳过纯文本残差告警，同时保留 Sonar、伴侣拒绝词、流式断尾与思考配额检测；
+  3. 仅当当前步与已记忆基线均非宿主裁剪态时扣除系统提示词差额 $\Delta T_{\text{sys}}$，并对超出 `1400t` 的超大非越狱残差尖峰归为 `context_spike_exempt` 防误报；
   4. 纯对话轮残差计算：
-     $$\text{Residual} = (P_k - P_{k-1}) - \bigl(R_{k-1}^{\text{exact}} + T_{\text{added}} + \Delta T_{\text{sys}} + C_{\text{envelope}}\bigr)$$
-     其中 $T_{\text{added}}$ 仅当 `:countTokens` 命中真实精确返回（`api_live` / `api_cached` 且为数值）时启用精确模式（带并发单飞合并、真 LRU 与失败短 TTL 负缓存）；本地估算模式将用户新输入与当轮系统注入合并计入 `combinedAddedText.length` 抑噪（`> 300` 字抑 `+55`，并为 `+419/+701` 按文本量设相对缓冲），杜绝长 `<lore_state>` 自激重锚循环；
+     $$\text{Residual} = (P_k - P_{k-1}) - \bigl(O_{k-1}^{\text{exact}} + T_{\text{added}} + \Delta T_{\text{sys}} + C_{\text{envelope}}\bigr)$$
+     其中 $O_{k-1}^{\text{exact}} = \text{prev.outputTokens}$，$T_{\text{added}}$ 仅当 `:countTokens` 命中真实精确返回（`api_live` / `api_cached` 且为数值）时启用精确模式（带并发单飞合并、真 LRU 与失败短 TTL 负缓存）；本地估算模式将用户新输入与当轮系统注入合并计入 `combinedAddedText.length` 抑噪（`> 300` 字抑 `+55`，并为 `+419/+701` 按文本量设相对缓冲），杜绝长 `<lore_state>` 自激重锚循环；
   5. 叠加“次轮 `-419` 负向回落”解除识别、回复无实体伴侣拒绝词正则交叉验证，以及第三道流式扫描断尾 vs 思考挤占输出池（`thinkingOutputTokens / outputTokens >= 72%` 且总输出逼近上限）归因。

@@ -397,6 +397,7 @@ function main() {
     'selftest_radar.mjs',
     'selftest_agents.mjs',
     'selftest_v160.mjs',
+    'selftest_v161.mjs',
   ]) {
     const subRes = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, 'scripts', subScript)], {
       stdio: 'inherit',

@@ -131,9 +131,10 @@ function extractCliOptions(rawArgs) {
   }
 
   if (!explicitConv && !forceGlobal) {
-    const envConv = String(
-      process.env.RP_STUDIO_CONV_ID || process.env.ANTIGRAVITY_CONVERSATION_ID || ''
-    ).trim();
+    const envConv = sanitizeConvId(
+      process.env.RP_STUDIO_CONV_ID || process.env.ANTIGRAVITY_CONVERSATION_ID || '',
+      ''
+    );
     if (envConv) {
       convId = envConv;
     } else {

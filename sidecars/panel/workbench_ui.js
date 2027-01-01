@@ -232,12 +232,26 @@ function bindWorkbenchEvents({ apiCall, renderSnapshot, showToast }) {
     );
   });
 
+  const mergePromptsCatalog = (nextPrompts) => {
+    const prev = promptsCatalog || {};
+    const incoming = nextPrompts || {};
+    const merged = {};
+    for (const [k, v] of Object.entries(incoming)) {
+      if (v && typeof v === 'object' && v.defaultContent === undefined && prev[k]?.defaultContent !== undefined) {
+        merged[k] = { ...v, defaultContent: prev[k].defaultContent };
+      } else {
+        merged[k] = v;
+      }
+    }
+    promptsCatalog = merged;
+  };
+
   el('btnSavePrompt')?.addEventListener('click', async () => {
     const filename = el('selectPromptFile')?.value || '';
     const content = el('textareaPrompt')?.value || '';
     try {
       const res = await wbApiCall('/api/prompts', 'POST', { action: 'save', filename, content });
-      promptsCatalog = res.prompts || {};
+      mergePromptsCatalog(res.prompts);
       if (Array.isArray(res.files) && res.files.length > 0) promptFiles = res.files;
       renderPromptSelector(true);
       if (res.snapshot && wbRenderSnapshot) wbRenderSnapshot(res.snapshot);
@@ -251,7 +265,7 @@ function bindWorkbenchEvents({ apiCall, renderSnapshot, showToast }) {
     const filename = el('selectPromptFile')?.value || '';
     try {
       const res = await wbApiCall('/api/prompts', 'POST', { action: 'reset', filename });
-      promptsCatalog = res.prompts || {};
+      mergePromptsCatalog(res.prompts);
       renderPromptSelector(true);
       if (res.snapshot && wbRenderSnapshot) wbRenderSnapshot(res.snapshot);
       if (wbShowToast) wbShowToast(`已恢复 ${filename} 默认内容`);
@@ -263,7 +277,7 @@ function bindWorkbenchEvents({ apiCall, renderSnapshot, showToast }) {
   el('btnResetAllPrompts')?.addEventListener('click', async () => {
     try {
       const res = await wbApiCall('/api/prompts', 'POST', { action: 'reset', filename: '' });
-      promptsCatalog = res.prompts || {};
+      mergePromptsCatalog(res.prompts);
       renderPromptSelector(true);
       if (res.snapshot && wbRenderSnapshot) wbRenderSnapshot(res.snapshot);
       if (wbShowToast) wbShowToast('全部词库已恢复出厂默认');

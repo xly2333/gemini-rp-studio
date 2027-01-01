@@ -87,6 +87,23 @@ function walkEntry(rootDir, target, files, dirs) {
   }
 }
 
+export function orderWriteEntries(entries) {
+  const list = Array.isArray(entries) ? [...entries] : [];
+  const regular = [];
+  let hooksEntry = null;
+  let pluginEntry = null;
+  for (const item of list) {
+    const rel = Array.isArray(item) ? item[0] : item?.rel;
+    if (rel === 'plugin.json') pluginEntry = item;
+    else if (rel === 'hooks.json') hooksEntry = item;
+    else regular.push(item);
+  }
+  const ordered = [...regular];
+  if (hooksEntry) ordered.push(hooksEntry);
+  if (pluginEntry) ordered.push(pluginEntry);
+  return ordered;
+}
+
 function pruneEmptyDirsBottomUp(baseDir, extraDirs) {
   const sorted = Array.from(extraDirs).sort((a, b) => b.length - a.length);
   for (const rel of sorted) {
@@ -164,8 +181,16 @@ function main() {
     return;
   }
 
+  const orderedWrites = orderWriteEntries(toWrite);
+  const manifestWrites = orderedWrites.filter(
+    ([rel]) => rel === 'hooks.json' || rel === 'plugin.json'
+  );
+  const regularWrites = orderedWrites.filter(
+    ([rel]) => rel !== 'hooks.json' && rel !== 'plugin.json'
+  );
+
   mkdirSync(HOST_DIR, { recursive: true });
-  for (const [rel, srcBuf] of toWrite) {
+  for (const [rel, srcBuf] of regularWrites) {
     const dstPath = path.join(HOST_DIR, rel);
     mkdirSync(path.dirname(dstPath), { recursive: true });
     const tmpPath = `${dstPath}.${process.pid}.${Date.now()}.tmp`;
@@ -185,10 +210,23 @@ function main() {
   for (const fb of forbiddenFound) {
     rmSync(path.join(HOST_DIR, fb), { recursive: true, force: true });
   }
+  for (const [rel, srcBuf] of manifestWrites) {
+    const dstPath = path.join(HOST_DIR, rel);
+    mkdirSync(path.dirname(dstPath), { recursive: true });
+    const tmpPath = `${dstPath}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      writeFileSync(tmpPath, srcBuf);
+      renameSync(tmpPath, dstPath);
+    } finally {
+      rmSync(tmpPath, { force: true });
+    }
+  }
 
   console.log(
-    `[sync_host] 已同步 ${src.files.size} 个文件 (写入 ${toWrite.length} 项, 总变更 ${diffs.length} 项) -> ${HOST_DIR}`
+    `[sync_host] 已同步 ${src.files.size} 个文件 (写入 ${orderedWrites.length} 项, 总变更 ${diffs.length} 项) -> ${HOST_DIR}`
   );
 }
 
-main();
+if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+  main();
+}

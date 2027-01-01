@@ -334,6 +334,46 @@ export class RadarEngine {
 
     let stickyRollbackAdvised = Boolean(diagnosis.rollbackAdvised);
     if (hasConcreteConv) {
+      const latestCall =
+        sample?.ok && Array.isArray(sample.calls) && sample.calls.length > 0
+          ? sample.calls[sample.calls.length - 1]
+          : null;
+      const currSysChars = Number(latestCall?.systemPromptChars || 0);
+      const currToolsCnt = Number(latestCall?.toolsCount || 0);
+      const currHasMeta = Boolean(
+        latestCall &&
+          (latestCall.hasSystemPrompt ||
+            latestCall.hasTools ||
+            currSysChars > 0 ||
+            currToolsCnt > 0)
+      );
+      const isResetSignal =
+        diagnosis.signal === 'empty_conversation' ||
+        diagnosis.signal === 'reverted_or_compacted';
+      const nextMeta = isResetSignal
+        ? currHasMeta
+          ? {
+              lastKnownSystemPromptChars: currSysChars,
+              lastKnownToolsCount: currToolsCnt,
+              lastKnownMetaStepIdx: diagnosis.stepIdx ?? -1,
+            }
+          : {
+              lastKnownSystemPromptChars: null,
+              lastKnownToolsCount: null,
+              lastKnownMetaStepIdx: -1,
+            }
+        : currHasMeta
+          ? {
+              lastKnownSystemPromptChars: currSysChars,
+              lastKnownToolsCount: currToolsCnt,
+              lastKnownMetaStepIdx: diagnosis.stepIdx ?? -1,
+            }
+          : {
+              lastKnownSystemPromptChars: prevTracker?.lastKnownSystemPromptChars ?? null,
+              lastKnownToolsCount: prevTracker?.lastKnownToolsCount ?? null,
+              lastKnownMetaStepIdx: prevTracker?.lastKnownMetaStepIdx ?? -1,
+            };
+
       const isStepBack = Boolean(
         prevTracker &&
           Number.isFinite(prevTracker.lastStepIdx) &&
@@ -346,10 +386,12 @@ export class RadarEngine {
           this.sessionTrackers,
           convId,
           {
-            envelopeBaseline: diagnosis.metrics?.envelopeBaseline || prevTracker?.envelopeBaseline || 34,
+            envelopeBaseline:
+              diagnosis.metrics?.envelopeBaseline || prevTracker?.envelopeBaseline || 34,
             lastSignal: diagnosis.signal,
             lastStepIdx: diagnosis.stepIdx ?? -1,
             stickyRollback: false,
+            ...nextMeta,
           },
           MAX_SESSION_TRACKERS
         );
@@ -365,6 +407,7 @@ export class RadarEngine {
               lastSignal: diagnosis.signal,
               lastStepIdx: diagnosis.stepIdx,
               stickyRollback: stickyRollbackAdvised,
+              ...nextMeta,
             },
             MAX_SESSION_TRACKERS
           );

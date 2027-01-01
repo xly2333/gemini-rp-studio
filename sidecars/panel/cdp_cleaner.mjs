@@ -239,13 +239,13 @@ export class CdpCleanerDaemon {
     return { ...this.status };
   }
 
-  async syncNow(overrideDelimiter, overrideEnabled, overrideDecoratorEnabled) {
+  async syncNow(overrideDelimiter, overrideEnabled, overrideDecoratorEnabled, { force = false } = {}) {
     const hasOverride =
       overrideDelimiter !== undefined ||
       overrideEnabled !== undefined ||
       overrideDecoratorEnabled !== undefined;
     if (this.syncInFlight) {
-      if (hasOverride) {
+      if (hasOverride || force) {
         this.pendingOverride = {
           delimiter:
             overrideDelimiter !== undefined
@@ -259,6 +259,7 @@ export class CdpCleanerDaemon {
             overrideDecoratorEnabled !== undefined
               ? overrideDecoratorEnabled
               : this.pendingOverride?.decoratorEnabled,
+          force: Boolean(force || this.pendingOverride?.force),
         };
       }
       return this.syncInFlight;
@@ -267,15 +268,17 @@ export class CdpCleanerDaemon {
       let nextDelim = overrideDelimiter;
       let nextEnabled = overrideEnabled;
       let nextDecorator = overrideDecoratorEnabled;
+      let nextForce = Boolean(force);
       let result = null;
       while (true) {
-        result = await this._runSync(nextDelim, nextEnabled, nextDecorator);
+        result = await this._runSync(nextDelim, nextEnabled, nextDecorator, nextForce);
         if (!this.pendingOverride) break;
         const pending = this.pendingOverride;
         this.pendingOverride = null;
         nextDelim = pending.delimiter;
         nextEnabled = pending.enabled;
         nextDecorator = pending.decoratorEnabled;
+        nextForce = Boolean(pending.force);
       }
       return result;
     })().finally(() => {
@@ -284,7 +287,7 @@ export class CdpCleanerDaemon {
     return this.syncInFlight;
   }
 
-  async _runSync(overrideDelimiter, overrideEnabled, overrideDecoratorEnabled) {
+  async _runSync(overrideDelimiter, overrideEnabled, overrideDecoratorEnabled, force = false) {
     const currentState = typeof this.getState === 'function' ? this.getState() : {};
     const delimiter = sanitizeDelimiter(
       overrideDelimiter !== undefined ? overrideDelimiter : currentState.delimiter,
@@ -317,6 +320,7 @@ export class CdpCleanerDaemon {
 
     const negTs = this.negativePortCache.get(portInfo.port) || 0;
     if (
+      !force &&
       negTs > 0 &&
       Date.now() - negTs < 15_000 &&
       overrideDelimiter === undefined &&

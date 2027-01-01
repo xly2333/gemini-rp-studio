@@ -53,12 +53,21 @@ export function buildWindowTrajectoryProbeScript(cascadeId) {
           model: String(cm.modelDisplayName || cm.responseModel || u.model || ''),
           systemPromptChars: typeof cm.systemPrompt === 'string' ? cm.systemPrompt.length : 0,
           toolsCount: Array.isArray(cm.tools) ? cm.tools.length : 0,
+          hasSystemPrompt: typeof cm.systemPrompt === 'string' && cm.systemPrompt.length > 0,
+          hasTools: Array.isArray(cm.tools) && cm.tools.length > 0,
         };
       });
 
-      const anchorStart = tailGm.length >= 2 && tailGm[tailGm.length - 2].firstStepIdx >= 0
-        ? Math.max(0, tailGm[tailGm.length - 2].firstStepIdx - 2)
-        : (tailGm.length === 1 && tailGm[0].firstStepIdx >= 0 ? Math.max(0, tailGm[0].firstStepIdx - 2) : 0);
+      const prevGm = tailGm.length >= 2 ? tailGm[tailGm.length - 2] : null;
+      const prevMinIdx = prevGm && Array.isArray(prevGm.stepIndices) && prevGm.stepIndices.length > 0
+        ? Math.min(...prevGm.stepIndices)
+        : (prevGm ? prevGm.firstStepIdx : -1);
+      const singleMinIdx = tailGm.length === 1 && Array.isArray(tailGm[0].stepIndices) && tailGm[0].stepIndices.length > 0
+        ? Math.min(...tailGm[0].stepIndices)
+        : (tailGm.length === 1 ? tailGm[0].firstStepIdx : -1);
+      const anchorStart = prevMinIdx >= 0
+        ? Math.max(0, prevMinIdx - 2)
+        : (singleMinIdx >= 0 ? Math.max(0, singleMinIdx - 2) : 0);
 
       const stRes = await post('GetCascadeTrajectorySteps', { cascadeId: cid, stepOffset: anchorStart });
       const rawSteps = Array.isArray(stRes?.steps) ? stRes.steps : [];

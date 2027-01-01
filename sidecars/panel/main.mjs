@@ -164,8 +164,10 @@ async function runShortcutHelper(mode = 'status') {
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean);
-    const jsonLine =
-      [...lines].reverse().find((l) => l.startsWith('{') && l.endsWith('}')) || '{}';
+    const jsonLine = [...lines].reverse().find((l) => l.startsWith('{') && l.endsWith('}'));
+    if (!jsonLine) {
+      throw new Error('快捷方式脚本未返回有效 JSON 结果');
+    }
     return {
       supported: true,
       ...JSON.parse(jsonLine),
@@ -460,7 +462,8 @@ app.api(
       await cdpDaemon.syncNow(
         state.delimiter,
         state.cdpCleanerEnabled,
-        state.uiDecoratorEnabled
+        state.uiDecoratorEnabled,
+        { force: true }
       );
       return jsonResponse(buildStateSnapshot(convId, null));
     } catch (err) {
@@ -558,10 +561,13 @@ app.api(
     try {
       const payload = parsed.payload;
       const reqConv = resolveRequestConvId(req, payload);
-      const snap = radarEngine.getSnapshot(reqConv);
-      const targetConv = reqConv || sanitizeConvId(snap.conversationId, '');
+      const targetConv = reqConv || getDefaultConvId();
       if (!targetConv) {
         return jsonResponse({ ok: false, error: '未定位到具体会话，无法执行对冲' }, 400);
+      }
+      const snap = radarEngine.getSnapshot(targetConv);
+      if (snap.conversationId && snap.conversationId !== targetConv) {
+        return jsonResponse({ ok: false, error: '雷达快照与目标会话不匹配，已阻止跨会话对冲' }, 400);
       }
       const curr = loadEffectiveState(targetConv);
       const plan = computeMitigationPlan(curr, snap);
@@ -585,7 +591,7 @@ cdpDaemon.start();
 const radarTimer = setInterval(() => {
   const ps = cdpDaemon.getStatus().portStatus;
   if (ps === 'active' || ps === 'paused') {
-    void radarEngine.refreshLive('').catch(() => {});
+    void radarEngine.refreshLive(getDefaultConvId()).catch(() => {});
   }
 }, 4000);
 radarTimer.unref?.();
