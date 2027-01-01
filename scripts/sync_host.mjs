@@ -138,6 +138,13 @@ function main() {
       rmSync(path.join(HOST_DIR, rel), { force: true });
     }
   }
+  for (const entry of SYNC_ENTRIES) {
+    const srcEntry = path.join(WORKSPACE_ROOT, entry);
+    const dstEntry = path.join(HOST_DIR, entry);
+    if (!existsSync(srcEntry) && existsSync(dstEntry)) {
+      rmSync(dstEntry, { recursive: true, force: true });
+    }
+  }
 
   console.log(
     `[sync_host] 已同步 ${srcFiles.size} 个文件 (变更 ${diffs.length} 项) -> ${HOST_DIR}`

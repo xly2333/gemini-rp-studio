@@ -93,6 +93,7 @@ function main() {
     assert.equal(existsSync(path.join(PLUGIN_ROOT, 'AGENTS.md')), false);
     assert.equal(existsSync(path.join(PLUGIN_ROOT, 'GEMINI.md')), false);
     assert.equal(existsSync(path.join(PLUGIN_ROOT, 'rules')), false);
+    assert.equal(existsSync(path.join(PLUGIN_ROOT, 'skills')), false);
 
     for (const agentFile of ['rp-pure.md', 'rp-worldbook.md']) {
       const raw = readFileSync(path.join(PLUGIN_ROOT, 'agents', agentFile), 'utf8');
@@ -112,7 +113,7 @@ function main() {
     const pureRaw = readFileSync(path.join(PLUGIN_ROOT, 'agents', 'rp-pure.md'), 'utf8');
     const wbRaw = readFileSync(path.join(PLUGIN_ROOT, 'agents', 'rp-worldbook.md'), 'utf8');
     assert.ok(pureRaw.includes('tools: []'));
-    assert.ok(wbRaw.includes('read_file') && wbRaw.includes('../skills/rp'));
+    assert.ok(wbRaw.includes('read_file') && !wbRaw.includes('../skills/'));
   });
 
   check('3. prompts/* 零传统越狱词、零正文 / 或 + 单词粘连', () => {

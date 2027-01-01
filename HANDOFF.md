@@ -1,6 +1,6 @@
 # Gemini RP Studio 交接与零上下文 AI 接手台账 (`HANDOFF.md`)
 
-> **最后更新**：2027-01-01 · **版本**：`v1.5.3`（`69` 仓文件 / 同步 `68` 宿主文件；将插件斜杠技能 `/rp`、`/spacer` 与内置纯净主代理 `rp-pure`/`rp-worldbook` 描述全量中文化并补齐 `ctl.mjs` 全子命令指引，同步升级 GitHub 主页 `README.md` 至最新 `v1.5.3` 全功能文档；全套 `28/28` 正反向自检全绿）。
+> **最后更新**：2027-01-01 · **版本**：`v1.5.4`（`67` 仓文件 / 同步 `66` 宿主文件；移除 `skills/rp` 与 `skills/spacer` 斜杠技能及 `plugin.json` `suggestedPrompts` 以彻底实现 `<skills>` 零常驻上下文占用——桌面端统一由右侧 Sidecar 面板零延迟零 Token 操控，保留 `scripts/ctl.mjs` 终端备用；`sync_host.mjs` 同步清理已移除顶层目录；全套 `28/28` 正反向自检与 `--strict` 全绿）。
 > **接手首读顺序**：① 本文件 `HANDOFF.md` → ② [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) → ③ [`docs/AGENT_STUDIO_GUIDE.md`](docs/AGENT_STUDIO_GUIDE.md) → ④ [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) → ⑤ [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md)。
 
 ---
@@ -25,12 +25,12 @@
 
 | 模块路径 | 核心职责 | 关键时限 / 容量 / 门控参数 |
 | :--- | :--- | :--- |
-| `agents/{rp-pure.md,rp-worldbook.md}` | 官方 Custom Primary Agents（零全局 `AGENTS.md`、零 MCP、裁剪默认编程系统提示词） | `mainAgent: true`、`excludeDefaultComponents: true`、`inheritCustomizations: false`、`inheritMcp: false`；`rp-pure` 零工具（省 `~14,500t`），`rp-worldbook` 仅保留 `read/write/edit_file` 与 `/rp` `/spacer` |
+| `agents/{rp-pure.md,rp-worldbook.md}` | 官方 Custom Primary Agents（零全局 `AGENTS.md`、零 MCP、裁剪默认编程系统提示词） | `mainAgent: true`、`excludeDefaultComponents: true`、`inheritCustomizations: false`、`inheritMcp: false`；`rp-pure` 零工具（省 `~14,500t`），`rp-worldbook` 仅保留 `read/write/edit_file` |
 | `hooks.json` + `scripts/pre_invoke.mjs` | 模型调用前 `PreInvocation` 差量注入、真实模型文风路由、代码仓自动护栏与设定便签拼装 | 钩子超时 **`5s`**；仅 `invocationNum === 0` 执行；当 `modelName === "auto"` 时回退读取雷达探测的 `detectedModels[convId]`；同指纹 **`< 5ms`** 秒退 `{}` |
 | `scripts/{state_io,prompt_lint,core_state}.mjs` | 跨进程 `PLUGIN_DATA` 对齐、PID 存活排他锁、14 词库模型感知拼装与语法校验 | `.lock` 含 `{pid, at}`；会话指纹 LRU **`200`** 条；`proseVariant` 支持 `auto`（`Neon` 走 `novel`，`Carbon/Argon` 走 `realism`）/ `realism` / `novel`；自定义词库上限 **`16 KB`** |
 | `scripts/session_scope.mjs` | 单会话独立状态隔离（默认 `session`）、`detectedModels` 记忆与空白页单次预置 | 会话 `delimiter` 严格隔离不回写全局；同步宿主级 `cdpCleanerEnabled` 与 `uiDecoratorEnabled`；空白页预置 TTL **`30min`** |
 | `scripts/lore_and_presets.mjs` | 会话级剧情设定便签（`<lore_state>`）与预设克隆 / JSON 导入导出 / 会话重置 | 单会话便签上限 **`4,000` 字符**（LRU **`200`** 条）；支持 `reanchor`（省流）/ `always` / `off`；导出严格剔除任何密钥 |
-| `scripts/ctl.mjs` + `skills/{rp,spacer}/` | `/rp`、`/spacer` 斜杠技能与终端统一 CLI 控制器 | 支持 `agent <rp-pure\|rp-worldbook\|main>`、`prose <auto\|realism\|novel>`、`toggle <dialogue\|cliche\|thought\|decorator\|...>`、`lore`、`clone`、`reset`、`export`、`import` |
+| `scripts/ctl.mjs` | 终端/脚本统一 CLI 控制器（桌面端日常优先用右侧面板零延迟操控） | 支持 `agent <rp-pure\|rp-worldbook\|main>`、`prose <auto\|realism\|novel>`、`toggle <dialogue\|cliche\|thought\|decorator\|...>`、`lore`、`clone`、`reset`、`export`、`import` |
 | `sidecars/panel/{http_security,main,cdp_agent_launcher}.mjs` | `sidecar_sdk` 右侧面板 HTTP/API 服务、`POST /api/launch-agent` 与 CDP 无刷新主代理导航器 | `parseBody` 限制 **`<= 128 KB`**；`radarTimer`（`4s`）仅在 CDP 处于 `active/paused` 时巡检；`pushState` 零白屏切换 `customSubagent` 并点亮 `selected-agent-chip` |
 | `sidecars/panel/{dom_cleaner,dom_decorator,cdp_cleaner}.mjs` | 本地 CDP 流式跨 `SPAN` 实时 `@@` 隐身 v3 + 富文本干净复制 + 零冲突纯文本卡片美化 v1 | `dom_cleaner` v3 只改 `TextNode.nodeValue`；`dom_decorator` v1 仅向独立 `<p>` 打 `data-rp-card="header\|thought"` 属性并挂单条 `<style>`（零节点包裹/删改，绝不触发 React `removeChild` 崩溃） |
 | `sidecars/panel/radar_log_scanner.mjs` | 第一层雷达：`language_server.log` 与 CLI 日志 `StringDecoder` 流式尾扫 | `StringDecoder('utf8')` 防多字节中文跨切片乱码；剔除 `> 7d` 陈旧日志；当前步严格归属窗 **`[startedAt - 1s, completedAt + 3s]`** |
@@ -39,7 +39,7 @@
 | `sidecars/panel/{index.html,styles.css,app.js,radar_ui.js,workbench_ui.js}` | 四档 `@container` 自适应三标签工作台 | 含纯净扮演主代理引导条、`Auto/Realism/Novel` 文风引擎切换、卡片美化开关及 14 词库在线微调校验 |
 | `scripts/{context_catalog,context_inventory,agent_context_attach,agent_factory}.mjs` | 本机初始上下文脱敏盘点、Token 预算估算、Windows `~/` 路径与可逆规则/技能托管内联及 `~/.gemini/config/agents/*.md` 工厂 | `collectContextInventory` 严格剥离 `env`/`headers` 密钥；frontmatter 统一转 `~/` 防 Windows 盘符报错；`excludeDefaultComponents: true` 时自动托管内联 `<user_rules>`/`<skills>` 并支持无损往返；`readSkillMeta` 支持 YAML 多行块标量 |
 | `sidecars/panel/{agent_api,agent_inventory_ui,agent_studio_ui,agent_studio.css}` | 第 4 标签页「主代理工坊 + 初始上下文全景」、动态顶栏启动胶囊与 `/api/context-inventory`、`/api/agents` REST 接口 | 1.5s 短 TTL 防高频重扫；经典 IIFE 严格遵循 `plugin://` 协议；`busy` + `aria-busy` 防连点与 `loadSeq` 乱序防护 |
-| `scripts/{selftest,selftest_dom_and_http,selftest_radar,selftest_agents,sync_host}.mjs` | 零依赖 `28/28` 正反向自检套件与 `68` 文件原子 SHA-256 宿主镜像同步器 | 全程强制使用临时隔离目录，含官方 `agy plugin validate --strict` 动态 YAML 与 Windows 路径/往返恢复实测校验 |
+| `scripts/{selftest,selftest_dom_and_http,selftest_radar,selftest_agents,sync_host}.mjs` | 零依赖 `28/28` 正反向自检套件与 `66` 文件原子 SHA-256 宿主镜像同步器 | 全程强制使用临时隔离目录，含官方 `agy plugin validate --strict` 动态 YAML 与 Windows 路径/往返恢复实测校验 |
 
 ---
 
@@ -56,7 +56,8 @@
 | `5922cd1` (`v1.4.1`) | 针对 `Antigravity 2.43.1 (stable)` 隐藏 `+` 菜单 `showSelector` 的实测特征，新增 `sidecars/panel/cdp_agent_launcher.mjs`、`POST /api/launch-agent`、面板一键启动栏与 `ctl.mjs agent` 命令 |
 | `v1.5.0` | 实装「主代理与初始上下文工坊 (Agent Studio)」第 4 工作台 Tab（脱敏全景盘点 + 实时 Token 预算条 + 工具/MCP/Rules/Skills/Hooks 自由勾选 + 跨禁用态单挂 MCP 后端安全装配 + `~/.gemini/config/agents/*.md` 原生发现落盘 + 动态顶部启动栏）、`ctl.mjs inventory`、多模态发图雷达豁免 (`media_exempt`)，经两路 `Carbon + High` 并行重构审计与真浏览器双截图闭环（`27/27` 自检全绿） |
 | `v1.5.2` | 根治 Windows 盘符路径（`C:/...`）触发宿主 `customization.go` / `discovery.go` 静默丢弃 `rules`/`skills` 与 `excludeDefaultComponents: true` 裁掉默认 `<user_rules>`/`<skills>` 模板及内联规则 `# ` 一级标题切裂 XML 的问题：拆出 `scripts/agent_context_attach.mjs`（`~/` 序列化、可逆托管内联块、`demoteMarkdownH1`、`# rp-studio-rules` 无索引恢复）、升级 `readSkillMeta` YAML 块标量解析并新增 `selftest_agents.mjs` 第 5 组回归（`28/28` 全绿） |
-| `v1.5.3` (当前) | 全面中文化插件斜杠技能 `skills/rp/SKILL.md`（补齐 `prose`/`pov`/`anchor`/`lore`/`inventory`/`clone`/`reset` 与自定义主代理子命令）与 `skills/spacer/SKILL.md`，中文化 `agents/rp-pure.md`、`agents/rp-worldbook.md` 描述及 `plugin.json` 摘要，并同步升级 GitHub 主页 `README.md` 全量功能介绍 |
+| `v1.5.3` | 中文化 `agents/rp-pure.md`、`agents/rp-worldbook.md` 描述及 `plugin.json` 摘要，并同步升级 GitHub 主页 `README.md` 全量功能介绍 |
+| `v1.5.4` (当前) | 移除低效且占常驻 `<skills>` 上下文的 `skills/rp` 与 `skills/spacer` 斜杠技能及 `plugin.json` `suggestedPrompts`（桌面端统一用右侧面板 0 延迟 0 Token 操控，保留 `scripts/ctl.mjs` 终端备用），同步清理 `agents/rp-worldbook.md` 引用并在 `selftest.mjs` 与 `sync_host.mjs` 加固无 `skills/` 断言与目录清理（`67` 仓文件 / `28/28` 自检全绿） |
 
 ---
 

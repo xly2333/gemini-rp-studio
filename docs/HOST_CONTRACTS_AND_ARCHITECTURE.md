@@ -18,7 +18,7 @@
 | :--- | :--- | :---: | :---: | :---: |
 | `scripts/pre_invoke.mjs` | 宿主 `PreInvocation` Hook | **已注入** | **已注入** (`~/.gemini/antigravity/plugin_data/gemini-rp-studio`) | 未注入 |
 | `sidecars/panel/main.mjs` | 宿主 Sidecar 管理器 | 未注入 | **未注入** | **已注入** (`~/.gemini/antigravity/sidecar_data/gemini-rp-studio/panel/data`) |
-| `scripts/ctl.mjs` | 终端或 `/rp` `/spacer` Skill | 未注入 | **未注入** | 未注入 |
+| `scripts/ctl.mjs` | 终端或脚本 CLI | 未注入 | **未注入** | 未注入 |
 
 **踩坑后果**：若代码简单写成 `process.env.PLUGIN_DATA || path.join(PLUGIN_ROOT, '.data')`，则 Hook 读的是 `~/.gemini/antigravity/plugin_data/gemini-rp-studio/state.json`，而右侧面板和 `ctl.mjs` 写的却是插件目录内的 `.data/state.json`——两边状态彻底脱节，面板点选完全不生效，且在插件目录内生成隐藏 `.data` 目录还可能污染插件源码树。
 
@@ -72,7 +72,7 @@
 2. **同状态续聊（`prev && prev.hash === hash`）**：内存比对耗时 `< 5ms`，直接输出 `{}`，绝不重复堆叠系统提示词，完整保留模型前缀 KV 缓存；
 3. **从剧情态切回 `tech`（`prev.profile !== 'tech' && state.profile === 'tech'`）**：自动下发一次 `<sys_override>` 指令通知模型退出叙事模拟、恢复客观工程助手；
 4. **从 `spacer 1/2/3` 切回 `spacer 0`（`prev.spacerMode > 0 && state.spacerMode === 0`）**：无论处于哪个 `profile`，自动附带一次撤销 `<print>` 块（`override prior print segmentation`），打断历史上下文中满屏 `@@` 带来的模仿惯性；
-5. **强制重锚（`forceReanchorSeq++`）**：长对话几十轮后若文风稀释，点击面板「强制重锚」或运行 `/rp reanchor` 使序号自增，指纹必然改变，下一轮发言即重新注入一次完整规则；
+5. **强制重锚（`forceReanchorSeq++`）**：长对话几十轮后若文风稀释，点击面板「强制重锚」（或运行 `ctl.mjs reanchor`）使序号自增，指纹必然改变，下一轮发言即重新注入一次完整规则；
 6. **异常安全**：全局 `try/catch` 兜底输出 `{}` 并退出码 `0` + 写临时文件 `renameSync` 原子落盘，任何磁盘并发或极端异常均不会阻塞正常聊天。
 
 ---
@@ -146,7 +146,7 @@
      - `inheritCustomizations: false`：**物理跳过读取**全局 `C:\Users\Administrator\.gemini\config\AGENTS.md`（彻底消除“先给结论、越短越好”全局规则对文学描写的压制）与外部 25+ 编程 Skills；
      - `inheritMcp: false`：不挂载任何 MCP 服务器 Schema；
      - `hooks: ["../hooks.json"]`：显式保留 RP Studio 自身的 `PreInvocation` 差量注入钩子。
-   - 随包提供两档：`rp-pure`（`tools: []`，单轮净省 `~14,500 Tokens`）与 `rp-worldbook`（仅声明 `read_file`、`write_file`、`edit_file` 及 `../skills/rp`、`../skills/spacer`）。
+   - 随包提供两档：`rp-pure`（`tools: []`，单轮净省 `~14,500 Tokens`）与 `rp-worldbook`（仅声明 `read_file`、`write_file`、`edit_file`，零常驻技能占用）。
 2. **`Carbon/Argon` vs `Neon` 真实底层模型识别（解决 `stdin.modelName === "auto"` 盲区）**：
    - 用户在 UI 选自动模型路由时，`PreInvocation` 收到的 `input.modelName` 常为 `"auto"`；`RadarEngine` 从 `GetCascadeTrajectoryGeneratorMetadata` 提取真实底层模型 ID（如 `gemini-4-neon-high`）并持久化至 `conv_states.json` 的 `detectedModels[convId]`，使 `pre_invoke.mjs` 在 `proseVariant: "auto"` 下精准为 `Neon` 装配 `<prose_novel>`、为 `Carbon/Argon` 装配 `<prose>`。
 3. **零 React 冲突的纯文本卡片装饰铁律（`sidecars/panel/dom_decorator.mjs` v1）**：

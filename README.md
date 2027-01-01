@@ -1,12 +1,12 @@
 # Gemini RP Studio (`gemini-rp-studio`)
 
 [![Antigravity Plugin](https://img.shields.io/badge/Antigravity-Native%20Plugin-4f46e5.svg)](#)
-[![Version](https://img.shields.io/badge/Version-v1.5.3-0ea5e9.svg)](#)
+[![Version](https://img.shields.io/badge/Version-v1.5.4-0ea5e9.svg)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-> **中文** · Google Antigravity 原生创作隔离、**主代理与初始上下文工坊**及双层风控雷达套件（`v1.5.3`）：零全局规则纯净扮演主代理（`rp-pure` 首轮仅 **`~450 Tokens`**）、可视化定制 `~/.gemini/config/agents/*.md` 与跨禁用态单挂 MCP、三态工作流单会话隔离（`tech` / `rp_lite` / `rp_full`）、`Carbon/Neon` 模型自适应双文风、0–3 档中文防断尾插桩、16 位 SHA-256 差量 `PreInvocation` 钩子、免改 `app.asar` 本地 CDP 实时 `@@` 隐身 v3 + 卡片美化 v1、双层 `Injection Radar` 风控雷达，以及全中文 `/rp`、`/spacer` 斜杠技能。
+> **中文** · Google Antigravity 原生创作隔离、**主代理与初始上下文工坊**及双层风控雷达套件（`v1.5.4`）：零全局规则纯净扮演主代理（`rp-pure` 首轮仅 **`~450 Tokens`**）、可视化定制 `~/.gemini/config/agents/*.md` 与跨禁用态单挂 MCP、三态工作流单会话隔离（`tech` / `rp_lite` / `rp_full`）、`Carbon/Neon` 模型自适应双文风、0–3 档中文防断尾插桩、16 位 SHA-256 差量 `PreInvocation` 钩子、免改 `app.asar` 本地 CDP 实时 `@@` 隐身 v3 + 卡片美化 v1、双层 `Injection Radar` 风控雷达，以及零常驻上下文占用的纯侧边栏操控（不注入多余斜杠技能，保留 `ctl.mjs` 终端备用）。
 >
-> **English** · A native Antigravity workflow isolation, **Primary Agent & Context Studio**, and Dual-Layer Radar suite (`v1.5.3`) featuring zero-global-rule primary agents (`rp-pure` at **~450 tokens**), visual `~/.gemini/config/agents/*.md` builder with per-agent MCP/tools/rules/skills toggles and Windows `~/` reversible context attachment, tri-state session-isolated profiles, `Carbon/Neon` dual prose, 4-level CJK spacer, delta `PreInvocation` hook, CDP cleaner v3 + card decorator v1, Dual-Layer `Injection Radar`, and Chinese `/rp` & `/spacer` skills.
+> **English** · A native Antigravity workflow isolation, **Primary Agent & Context Studio**, and Dual-Layer Radar suite (`v1.5.4`) featuring zero-global-rule primary agents (`rp-pure` at **~450 tokens**), visual `~/.gemini/config/agents/*.md` builder with per-agent MCP/tools/rules/skills toggles and Windows `~/` reversible context attachment, tri-state session-isolated profiles, `Carbon/Neon` dual prose, 4-level CJK spacer, delta `PreInvocation` hook, CDP cleaner v3 + card decorator v1, Dual-Layer `Injection Radar`, and zero-overhead Sidecar panel control (with `ctl.mjs` CLI fallback).
 
 ---
 
@@ -15,8 +15,8 @@
 ### 1. 纯净扮演主代理 + 主代理与初始上下文工坊（Tab 4 `Agent Studio`）
 - **内置纯净主代理**：
   - **`rp-pure`**：零全局 `AGENTS.md`、零 MCP、零工具 Schema、剔除默认编程系统块，首轮仅 **`~450 Tokens`**。
-  - **`rp-worldbook`**：隔离全局开发规则与 MCP，仅保留 `read_file` / `write_file` / `edit_file` 与 `/rp`、`/spacer` 技能，适合读写本地世界书与存档。
-- **动态顶栏一键无刷新切换**：右侧面板顶部点 **`🤖 rp-pure`**、**`📖 worldbook`** 或任意自定义主代理按钮（或用 `/rp agent <名称>`、`ctl.mjs agent <名称>`），通过 CDP `pushState` 零白屏切至新对话并点亮 `🤖 <名称>` 胶囊；点 **`↩ 默认主代理`** 即刻恢复标准开发主智能体。
+  - **`rp-worldbook`**：隔离全局开发规则与 MCP，仅保留 `read_file` / `write_file` / `edit_file`，适合读写本地世界书与存档。
+- **动态顶栏一键无刷新切换**：右侧面板顶部点 **`🤖 rp-pure`**、**`📖 worldbook`** 或任意自定义主代理按钮（或用 `ctl.mjs agent <名称>`），通过 CDP `pushState` 零白屏切至新对话并点亮 `🤖 <名称>` 胶囊；点 **`↩ 默认主代理`** 即刻恢复标准开发主智能体。
 - **初始上下文全景与可视化主代理工坊**：
   - 全量脱敏盘点本机影响首轮上下文的 7 大类组件（宿主底座、默认系统块、18 个内置工具、MCP、Rules、Skills、Hooks），附实时 Token 预算条。
   - 可视化新建 / 克隆 / 编辑 / 删除 `~/.gemini/config/agents/<名称>.md`，自由勾选工具、Rules、Skills、Hooks，并支持**跨全局禁用态单挂 MCP**（`env`/`headers` 凭据仅在后端 `0o600` 本地落盘，前端全程脱敏）。
@@ -42,7 +42,7 @@
 ### 5. 会话差量指纹 `PreInvocation` 钩子与强制重锚
 - 严格防抖：仅在每轮用户首条消息（`invocationNum === 0`）触发，工具回调阶段一律秒退 `{}`。
 - 以 `conversationId` 记录 16 位 SHA-256 配置 + 词库指纹（LRU 保留 200 会话）：配置不变时 `<5ms` 直接返回 `{}`，杜绝提示词滚雪球并最大化复用 KV 缓存。
-- 长对话文风稀释时点击**「强制重锚」**（或 `/rp reanchor`），下一轮自动重发完整规则与便签。
+- 长对话文风稀释时点击面板**「强制重锚」**，下一轮自动重发完整规则与便签。
 
 ### 6. 四档 `@container` 自适应四标签工作台（Sidecar `AUX_PANE`）
 - 零第三方 npm 依赖（基于内置 `sidecar_sdk`），原生适配 `plugin://` 协议与 `light-dark()` 明暗主题，随侧边栏宽度自适应 1 / 2 / 3 栏布局。
@@ -60,22 +60,11 @@
 
 ---
 
-## 斜杠技能一览（已全面中文化）
-
-不开侧边栏时，可直接在对话框输入以下两个原生技能命令（所有变更默认仅作用于当前会话）：
-
-| 技能命令 | 功能说明 | 常用示例 |
-| :--- | :--- | :--- |
-| **`/rp`** | 切换工作流模式、纯净/自定义主代理、作用域、文风、视角、子模块、剧情便签、强制重锚与初始上下文盘点 | `/rp lite`、`/rp full`、`/rp tech`<br>`/rp agent rp-pure`、`/rp agent main`<br>`/rp prose novel`、`/rp toggle soft on`<br>`/rp lore 主角持有青铜钥匙`、`/rp reanchor`<br>`/rp inventory`、`/rp status` |
-| **`/spacer`** | 切换中文防断尾插桩档位（`0` 关闭 / `1` 单字 / `2` 双字 / `3` 三字）及可选 1–6 位标点分隔符 | `/spacer 2`、`/spacer 2 %%`<br>`/spacer 0`、`/spacer status` |
-
----
-
-## 目录结构（`69` 仓文件 / 全部 `< 20 KB`）
+## 目录结构（`67` 仓文件 / 全部 `< 20 KB`）
 
 ```text
 gemini-rp-studio/
-├── plugin.json                              # 插件清单 (v1.5.3)
+├── plugin.json                              # 插件清单 (v1.5.4)
 ├── hooks.json                               # 根目录 PreInvocation 钩子配置
 ├── HANDOFF.md                               # 版本交接、踩坑台账与运维手册
 ├── docs/
@@ -87,7 +76,7 @@ gemini-rp-studio/
 │   └── decisions-injection-radar.md         # /grill 架构决策记录
 ├── agents/                                  # 内置零全局规则纯净扮演主代理
 │   ├── rp-pure.md                           # 0 工具 / 0 全局规则 / 0 MCP 纯净叙事代理
-│   └── rp-worldbook.md                      # 保留本地文件读写与 /rp /spacer 技能的世界书代理
+│   └── rp-worldbook.md                      # 仅保留本地文件读写工具的世界书代理
 ├── assets/logo.svg
 ├── prompts/                                 # 14 个正向电报流词库（禁 / 与 + 粘连）
 ├── scripts/
@@ -97,24 +86,21 @@ gemini-rp-studio/
 │   ├── session_scope.mjs                    # 单会话隔离、真实模型记忆与空白页单次领用
 │   ├── lore_and_presets.mjs                 # <lore_state> 便签、预设克隆/导入导出与重置
 │   ├── pre_invoke.mjs                       # PreInvocation 差量状态机与代码仓护栏
-│   ├── ctl.mjs                              # CLI 统一控制器（供技能与终端调用）
+│   ├── ctl.mjs                              # 终端/脚本统一 CLI 控制器
 │   ├── context_catalog.mjs                  # 18 工具/系统块表、YAML 块标量技能解析与 MCP 采集
 │   ├── context_inventory.mjs                # 脱敏初始上下文全景盘点与实时 Token 预算计算
 │   ├── agent_context_attach.mjs             # Windows ~/ 路径序列化与可逆规则/技能托管内联
 │   ├── agent_factory.mjs                    # ~/.gemini/config/agents/*.md 安全编译与 CRUD 工厂
 │   ├── selftest*.mjs                        # 零依赖 28/28 全量正反向自检套件（4 文件）
-│   ├── sync_host.mjs                        # 工作区 -> 宿主目录 68 文件原子 SHA-256 镜像同步
+│   ├── sync_host.mjs                        # 工作区 -> 宿主目录 66 文件原子 SHA-256 镜像同步
 │   ├── enable_cdp_shortcut.ps1              # Windows 快捷方式开启/撤销调试端口脚本
 │   └── patch_asar_fallback.mjs              # 无调试端口时的可选离线 app.asar 补丁脚本
-├── sidecars/panel/                          # 右侧原生 Sidecar 工作台、CDP 守护与双层雷达
-│   ├── sidecar.json / main.mjs / http_security.mjs / cdp_agent_launcher.mjs
-│   ├── cdp_cleaner.mjs / dom_cleaner.mjs / dom_decorator.mjs
-│   ├── radar_log_scanner.mjs / radar_secret.mjs / radar_classifier.mjs / radar_engine.mjs
-│   ├── agent_api.mjs / agent_inventory_ui.js / agent_studio_ui.js / agent_studio.css
-│   └── index.html / styles.css / app.js / radar_ui.js / workbench_ui.js
-└── skills/
-    ├── rp/SKILL.md                          # /rp 中文斜杠技能
-    └── spacer/SKILL.md                      # /spacer 中文斜杠技能
+└── sidecars/panel/                          # 右侧原生 Sidecar 工作台、CDP 守护与双层雷达
+    ├── sidecar.json / main.mjs / http_security.mjs / cdp_agent_launcher.mjs
+    ├── cdp_cleaner.mjs / dom_cleaner.mjs / dom_decorator.mjs
+    ├── radar_log_scanner.mjs / radar_secret.mjs / radar_classifier.mjs / radar_engine.mjs
+    ├── agent_api.mjs / agent_inventory_ui.js / agent_studio_ui.js / agent_studio.css
+    └── index.html / styles.css / app.js / radar_ui.js / workbench_ui.js
 ```
 
 ---

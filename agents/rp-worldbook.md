@@ -1,6 +1,6 @@
 ---
 name: rp-worldbook
-description: 世界书叙事主代理：屏蔽全局开发规则与默认工程提示词，仅保留本地文件读写与 /rp、/spacer 技能用于管理设定集和存档。
+description: 世界书叙事主代理：屏蔽全局开发规则与默认工程提示词，仅保留本地文件读写工具用于管理设定集和存档。
 mainAgent: true
 subagent: false
 excludeDefaultComponents: true
@@ -10,9 +10,6 @@ tools:
   - read_file
   - write_file
   - edit_file
-skills:
-  - ../skills/rp
-  - ../skills/spacer
 hooks:
   - ../hooks.json
 ---
