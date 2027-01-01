@@ -1,7 +1,7 @@
 # 跨端实测边界、托管代理基线与零上下文 AI 接手运维手册
 
-> **最后更新**：2027-01-01 · **适用版本**：`gemini-rp-studio v1.6.1` · **宿主基线**：Google Antigravity `v2.43.1`（Windows / Electron 44.9.1 / Node.js v24.24.0）
-> 本文档沉淀本机全周期调研、实测与排坑中**尚未散落在源码注释里的一手知识**，确保任意全新 AI 接手本项目时零信息丢失、不走弯路。
+> **最后更新**：2027-01-02 · **适用版本**：`gemini-rp-studio v1.8.1` · **宿主基线**：Google Antigravity `v2.43.1`（Windows / Electron 44.9.1 / Node.js v24.24.0）
+> 本文档沉淀跨端边界、本机托管代理基线与基础运维红线；`v1.6.3`–`v1.8.1` 换芯、中途热挂载、子代理修复与底层逆向全集见姊妹卷 [`DEFAULT_AGENT_SWAP_AND_HOST_INTERNALS.md`](DEFAULT_AGENT_SWAP_AND_HOST_INTERNALS.md)。
 
 ---
 
@@ -25,7 +25,7 @@
 | **移动端特有能力** | 完整桌面能力 | 基础查看、发消息与 PWA 推送 | 锁屏推送（`Needs you`/`Finished`）、Android 浮窗气泡（Bubbles）、一键审批、原生 Diff、`browser` 子代理实时画面与接管、`/` 技能菜单、`@` 提及、语音听写 |
 
 ### 3. 跨端使用铁律（对用户与后续迭代）
-- **当前最优跨端姿势**：在电脑端通过 `RP Studio` 顶栏点目标主代理（如 `233` 或 `rp-pure`）发一句开场白将主代理永久绑定到该会话 ID，随后在手机浏览器或官方 App（Remote Control 模式）直接续聊即可。
+- **当前最优跨端姿势（`v1.8.1`）**：在首屏「内核换芯与热挂载」卡片（已移除旧顶栏一键启动栏，工坊 Tab 仍保留兜底启动入口）设置全局默认芯并按需为单对话中途热换核/热挂 MCP 与技能；桌面首句写入的 `customAgentSpec.customAgent` 持久化至服务端，手机端续聊永久保留开局底座（中途热换依赖桌面 CDP，手机续聊不触发）。
 - **规划新功能注意**：若未来要支持“纯手机端一键新开指定自定义主代理会话”，不能依赖移动端加载 Sidecar UI，需查验本机 `ConversationService` 或独立轻量局域网/Tailscale 触发端是否支持绑定主代理参数（截至 `2.43.1`，官方 `conversations` 技能文档中的 `CreateConversation` 公开字段尚未列出 `agent` 参数）。
 
 ---
@@ -66,10 +66,9 @@
 ## 四、接手 AI 实战运维手册（高水位拆解 + 外部派活 + 官方活文档 API）
 
 ### 1. 高水位文件预警与拆解路线（严守 `< 20,480 B` 硬门禁）
-当前全仓 `73` 文件全部 `< 20,480 B`，以下 6 个核心文件已逼近上限，**下次新增任何逻辑前必须先拆子模块**：
-- `sidecars/panel/radar_classifier.mjs`（`20,137 B`，仅余 `343 B`）→ 优先拆出 `sidecars/panel/radar_mitigation.mjs`（承载 `computeMitigationPlan` 与对冲规则）。
-- `scripts/selftest_radar.mjs`（`19,980 B`）→ 新增雷达回归一律新建独立 `scripts/selftest_v*.mjs` 并由 `selftest.mjs` 串联。
-- `scripts/selftest_dom_and_http.mjs`（`19,478 B`）、`sidecars/panel/app.js`（`19,476 B`）、`sidecars/panel/radar_engine.mjs`（`19,141 B`）、`sidecars/panel/main.mjs`（`19,092 B`）→ 任何新路由/新面板逻辑先抽辅助模块再接入。
+当前全仓 `88` 文件全部 `< 20,480 B`，以下核心文件已逼近上限，**下次新增任何逻辑前必须先拆子模块**：
+- `sidecars/panel/main.mjs`（`20,212 B`）、`sidecars/panel/cdp_agent_bridge.mjs`（`20,123 B`）、`scripts/selftest_radar.mjs`（`19,980 B`）、`sidecars/panel/app.js`（`19,934 B`）、`scripts/selftest_dom_and_http.mjs`（`19,564 B`）。
+- 原高水位的 `radar_classifier.mjs` 已拆出 `radar_helpers.mjs` 降至 `19,149 B`；`cdp_default_swap.mjs` 已拆出 `cdp_default_swap_builder.mjs`；`index.html` 已迁出 `#kernelMountBox` 动态渲染并移除旧 `#pureLauncherBox`。
 
 ### 2. 本机外部子代理（`/team`）高效协作规律
 - **用户派活偏好**：本项目大范围审计、模块实现与复检优先派发 **Gemini（`gemini c h`）**，即 `gemini-web-subagent.cmd --desktop 2 --require-desktop --model carbon --effort high`（读代码/搜资料按需用更快档位；**不派 AS / Codex**，除非用户另行指定）。

@@ -398,6 +398,11 @@ function main() {
     'selftest_agents.mjs',
     'selftest_v160.mjs',
     'selftest_v161.mjs',
+    'selftest_agent_bridge.mjs',
+    'selftest_default_swap.mjs',
+    'selftest_v180.mjs',
+    'selftest_v182.mjs',
+    'selftest_v190.mjs',
   ]) {
     const subRes = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, 'scripts', subScript)], {
       stdio: 'inherit',

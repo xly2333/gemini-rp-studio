@@ -1,11 +1,8 @@
-import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { promisify } from 'node:util';
 import { Response, SidecarApp } from 'sidecar_sdk';
 import {
-  PLUGIN_ROOT,
   PROMPT_FILES,
   assemblePromptPayload,
   getStatePaths,
@@ -36,6 +33,10 @@ import {
 } from '../../scripts/session_scope.mjs';
 import { getCachedLaunchableAgents, registerAgentRoutes } from './agent_api.mjs';
 import { CdpCleanerDaemon } from './cdp_cleaner.mjs';
+import { buildCapsuleRuntimeConfig } from './cdp_topbar_capsule_assets.mjs';
+import { createFloatingBridge } from './floating_bridge.mjs';
+import { buildPublicMountsSnapshot, buildSwapRuntimeBundle } from './mount_compiler.mjs';
+import { registerMountRoutes } from './mount_api.mjs';
 import {
   isTrustedSidecarRequest,
   parseBody,
@@ -43,19 +44,42 @@ import {
 } from './http_security.mjs';
 import { RadarEngine, computeMitigationPlan } from './radar_engine.mjs';
 import { getRadarKeyStatus, saveRadarApiKey } from './radar_secret.mjs';
+import { runShortcutHelper } from './shortcut_helper.mjs';
 
-const execFileAsync = promisify(execFile);
 const PANEL_DIR = path.dirname(fileURLToPath(import.meta.url));
 const NO_STORE_HEADERS = {
   'Cache-Control': 'no-store, no-cache, must-revalidate',
 };
 
 const app = new SidecarApp();
-let shortcutInFlight = null;
+const bridgePages = new Map();
+const bridgeApis = new Map();
+const rawAppPage = app.page.bind(app);
+const rawAppApi = app.api.bind(app);
+app.page = (route, handler) => {
+  bridgePages.set(route, handler);
+  return rawAppPage(route, handler);
+};
+app.api = (route, handler, method = 'GET') => {
+  bridgeApis.set(`${String(method || 'GET').toUpperCase()}:${route}`, handler);
+  return rawAppApi(route, handler, method);
+};
+const floatingBridge = createFloatingBridge({ pages: bridgePages, apis: bridgeApis });
 
 const cdpDaemon = new CdpCleanerDaemon({
   getState: () => loadState(),
   getExtraDelimiters: () => collectActiveDelimiters(),
+  getDefaultSwapProfile: () => buildSwapRuntimeBundle(loadState().defaultAgentSwapTarget),
+  getCapsuleConfig: (targetConvId = '') =>
+    buildCapsuleRuntimeConfig({
+      convId: targetConvId || getDefaultConvId(),
+      floatingBridge,
+      loadState,
+      getDefaultConvId,
+      loadEffectiveState,
+      buildPublicMountsSnapshot,
+      radarEngine,
+    }),
   pollIntervalMs: 3000,
 });
 const radarEngine = new RadarEngine({
@@ -63,7 +87,8 @@ const radarEngine = new RadarEngine({
     await cdpDaemon.syncNow(
       nextState.delimiter,
       nextState.cdpCleanerEnabled,
-      nextState.uiDecoratorEnabled
+      nextState.uiDecoratorEnabled,
+      { agentBridgeEnabled: nextState.customAgentBridgeEnabled }
     );
   },
 });
@@ -133,55 +158,10 @@ function buildStateSnapshot(convId = '', stateOverride = null) {
     radar: radarEngine.getSnapshot(cleanConv),
     radarKey: getRadarKeyStatus(),
     launchableAgents: getCachedLaunchableAgents(process.env),
+    mounts: buildPublicMountsSnapshot(cleanConv, state.defaultAgentSwapTarget),
     dataDir: paths.dataDir,
     platform: process.platform,
   };
-}
-
-async function runShortcutHelper(mode = 'status') {
-  if (process.platform !== 'win32') {
-    return { supported: false, message: '快捷方式脚本仅适用于 Windows 平台' };
-  }
-  while (shortcutInFlight) {
-    if (mode === 'status' && shortcutInFlight.mode === 'status') {
-      return shortcutInFlight.promise;
-    }
-    try {
-      await shortcutInFlight.promise;
-    } catch {}
-  }
-  const promise = (async () => {
-    const scriptPath = path.join(PLUGIN_ROOT, 'scripts', 'enable_cdp_shortcut.ps1');
-    const psArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-Json'];
-    if (mode === 'status') psArgs.push('-StatusOnly');
-    if (mode === 'undo') psArgs.push('-Undo');
-    const { stdout } = await execFileAsync('powershell.exe', psArgs, {
-      encoding: 'utf8',
-      timeout: 8000,
-      windowsHide: true,
-    });
-    const lines = String(stdout || '')
-      .split(/\r?\n/)
-      .map((l) => l.trim())
-      .filter(Boolean);
-    const jsonLine = [...lines].reverse().find((l) => l.startsWith('{') && l.endsWith('}'));
-    if (!jsonLine) {
-      throw new Error('快捷方式脚本未返回有效 JSON 结果');
-    }
-    return {
-      supported: true,
-      ...JSON.parse(jsonLine),
-    };
-  })();
-  const entry = { mode, promise };
-  shortcutInFlight = entry;
-  try {
-    return await promise;
-  } finally {
-    if (shortcutInFlight === entry) {
-      shortcutInFlight = null;
-    }
-  }
 }
 
 for (const [route, file, type] of [
@@ -193,6 +173,7 @@ for (const [route, file, type] of [
   ['/agent_inventory_ui.js', 'agent_inventory_ui.js', 'application/javascript; charset=utf-8'],
   ['/agent_form_ui.js', 'agent_form_ui.js', 'application/javascript; charset=utf-8'],
   ['/agent_studio_ui.js', 'agent_studio_ui.js', 'application/javascript; charset=utf-8'],
+  ['/swap_ui.js', 'swap_ui.js', 'application/javascript; charset=utf-8'],
   ['/app.js', 'app.js', 'application/javascript; charset=utf-8'],
 ]) {
   app.page(route, () => new Response(readAsset(file), { contentType: type, headers: NO_STORE_HEADERS }));
@@ -204,13 +185,20 @@ app.api(
     if (!isTrustedSidecarRequest(req)) {
       return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
     }
-    const parsed = safeParseBody(data);
-    if (!parsed.ok) return parsed.response;
-    const convId = resolveRequestConvId(req, parsed.payload);
+    let queryPayload = {};
+    if (data && typeof data === 'object') {
+      queryPayload = data;
+    } else if (typeof data === 'string' && data.trim()) {
+      const parsed = safeParseBody(data);
+      queryPayload = parsed.ok ? parsed.payload : {};
+    }
+    const convId = resolveRequestConvId(req, queryPayload);
     const state = loadEffectiveState(convId);
     if (cdpDaemon.getStatus().portStatus === 'idle') {
       void cdpDaemon
-        .syncNow(state.delimiter, state.cdpCleanerEnabled, state.uiDecoratorEnabled)
+        .syncNow(state.delimiter, state.cdpCleanerEnabled, state.uiDecoratorEnabled, {
+          agentBridgeEnabled: state.customAgentBridgeEnabled,
+        })
         .catch(() => {});
     }
     if (radarEngine.getSnapshot(convId).updatedAt === 0) {
@@ -246,14 +234,19 @@ app.api(
       const next = saveEffectiveState(convId, patch);
       let synced = false;
       if (
+        prev.profile !== next.profile ||
+        prev.spacerMode !== next.spacerMode ||
         prev.delimiter !== next.delimiter ||
         prev.cdpCleanerEnabled !== next.cdpCleanerEnabled ||
-        prev.uiDecoratorEnabled !== next.uiDecoratorEnabled
+        prev.uiDecoratorEnabled !== next.uiDecoratorEnabled ||
+        prev.customAgentBridgeEnabled !== next.customAgentBridgeEnabled ||
+        prev.defaultAgentSwapTarget !== next.defaultAgentSwapTarget
       ) {
         await cdpDaemon.syncNow(
           next.delimiter,
           next.cdpCleanerEnabled,
-          next.uiDecoratorEnabled
+          next.uiDecoratorEnabled,
+          { agentBridgeEnabled: next.customAgentBridgeEnabled }
         );
         synced = true;
       }
@@ -284,7 +277,9 @@ app.api(
         return jsonResponse({ ok: false, error: '无效的作用域模式 (session|global)' }, 400);
       }
       const next = setScopeMode(nextMode, convId);
-      await cdpDaemon.syncNow(next.delimiter, next.cdpCleanerEnabled, next.uiDecoratorEnabled);
+      await cdpDaemon.syncNow(next.delimiter, next.cdpCleanerEnabled, next.uiDecoratorEnabled, {
+        agentBridgeEnabled: next.customAgentBridgeEnabled,
+      });
       return jsonResponse(buildStateSnapshot(convId, null));
     } catch (err) {
       return jsonResponse(
@@ -433,7 +428,8 @@ app.api(
         await cdpDaemon.syncNow(
           state.delimiter,
           state.cdpCleanerEnabled,
-          state.uiDecoratorEnabled
+          state.uiDecoratorEnabled,
+          { agentBridgeEnabled: state.customAgentBridgeEnabled }
         );
         return jsonResponse(buildStateSnapshot(convId, null));
       }
@@ -463,7 +459,7 @@ app.api(
         state.delimiter,
         state.cdpCleanerEnabled,
         state.uiDecoratorEnabled,
-        { force: true }
+        { force: true, agentBridgeEnabled: state.customAgentBridgeEnabled, invalidateBridgeCache: true }
       );
       return jsonResponse(buildStateSnapshot(convId, null));
     } catch (err) {
@@ -482,6 +478,15 @@ registerAgentRoutes(app, {
   parseBody,
   resolveRequestConvId,
   buildStateSnapshot,
+  onAgentChanged: () => {
+    const st = loadState();
+    void cdpDaemon
+      .syncNow(st.delimiter, st.cdpCleanerEnabled, st.uiDecoratorEnabled, {
+        agentBridgeEnabled: st.customAgentBridgeEnabled,
+        invalidateBridgeCache: true,
+      })
+      .catch(() => {});
+  },
 });
 
 app.api(
@@ -575,7 +580,9 @@ app.api(
         return jsonResponse({ ok: false, error: '当前雷达状态无需执行对冲动作' }, 400);
       }
       const next = saveEffectiveState(targetConv, (s) => plan.applyPatch(s));
-      await cdpDaemon.syncNow(next.delimiter, next.cdpCleanerEnabled, next.uiDecoratorEnabled);
+      await cdpDaemon.syncNow(next.delimiter, next.cdpCleanerEnabled, next.uiDecoratorEnabled, {
+        agentBridgeEnabled: next.customAgentBridgeEnabled,
+      });
       if (typeof radarEngine.markMitigated === 'function') {
         radarEngine.markMitigated(targetConv, snap.stepIdx, snap.signal, plan.actionSummary);
       }
@@ -587,10 +594,19 @@ app.api(
   'POST'
 );
 
+registerMountRoutes(app, {
+  isTrustedSidecarRequest,
+  safeParseBody,
+  resolveRequestConvId,
+  jsonResponse,
+  cdpDaemon,
+  buildStateSnapshot,
+});
+
+void floatingBridge.start().catch(() => {});
 cdpDaemon.start();
 const radarTimer = setInterval(() => {
-  const ps = cdpDaemon.getStatus().portStatus;
-  if (ps === 'active' || ps === 'paused') {
+  if (cdpDaemon.getStatus().portStatus === 'active') {
     void radarEngine.refreshLive(getDefaultConvId()).catch(() => {});
   }
 }, 4000);

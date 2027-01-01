@@ -189,6 +189,9 @@ function renderSnapshot(snap) {
   if (el('swUiDecorator')) {
     el('swUiDecorator').checked = Boolean(state.uiDecoratorEnabled ?? true);
   }
+  if (el('swAgentBridge')) {
+    el('swAgentBridge').checked = Boolean(state.customAgentBridgeEnabled ?? true);
+  }
   if (el('swCodeRepoGuard')) {
     el('swCodeRepoGuard').checked = Boolean(state.codeRepoGuard ?? true);
   }
@@ -248,8 +251,8 @@ function renderSnapshot(snap) {
   if (window.__rpStudioWorkbenchUi) {
     window.__rpStudioWorkbenchUi.renderLoreSection(snap);
   }
-  if (window.__rpStudioAgentUi && Array.isArray(snap.launchableAgents)) {
-    window.__rpStudioAgentUi.renderDynamicLauncher(snap.launchableAgents);
+  if (window.__rpStudioSwapUi) {
+    window.__rpStudioSwapUi.renderSwapSection(snap);
   }
 }
 
@@ -369,6 +372,13 @@ function bindEvents() {
     void patchState(
       { uiDecoratorEnabled: ev.target.checked },
       ev.target.checked ? '已开启纯文本状态栏与潜台词卡片美化' : '已关闭卡片视觉装饰'
+    );
+  });
+
+  el('swAgentBridge')?.addEventListener('change', (ev) => {
+    void patchState(
+      { customAgentBridgeEnabled: ev.target.checked },
+      ev.target.checked ? '已启用自定义主代理 /compact 与子代理补齐' : '已暂停自定义主代理补齐'
     );
   });
 
@@ -511,6 +521,9 @@ function bindEvents() {
       showToast,
     });
   }
+  if (window.__rpStudioSwapUi) {
+    window.__rpStudioSwapUi.bindSwapEvents({ patchState, apiCall, renderSnapshot, showToast });
+  }
 }
 
 async function pollStateSafely() {
@@ -564,6 +577,10 @@ async function boot() {
     if (pollTimer) {
       clearInterval(pollTimer);
       pollTimer = null;
+    }
+    if (toastTimer) {
+      clearTimeout(toastTimer);
+      toastTimer = null;
     }
   });
 }

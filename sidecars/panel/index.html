@@ -33,7 +33,7 @@
       <div class="grid-col col-core">
         <section class="panel-block" aria-labelledby="secProfile">
           <div class="block-head">
-            <h2 id="secProfile">工作流模式 (Profile)</h2>
+            <h2 id="secProfile">工作流模式</h2>
             <span class="hint" id="profileHint">纯开发零打扰</span>
           </div>
           <div class="scope-bar" id="scopeBar">
@@ -57,20 +57,18 @@
               <span class="seg-sub">完整模拟</span>
             </button>
           </div>
-          <div class="pure-launcher" id="pureLauncherBox">
-            <span class="sub-label">一键主代理新对话（剥离全局规则/MCP，支持自定义主代理）</span>
-            <div class="seg-grid seg-3 compact" role="group" aria-label="开启纯净扮演主代理新对话">
-              <button type="button" class="seg-btn" data-launch-agent="rp-pure" title="无刷新切至新建对话并挂载 rp-pure（0工具/0全局 AGENTS.md/0 MCP，自动预置剧情态）">🤖 rp-pure</button>
-              <button type="button" class="seg-btn" data-launch-agent="rp-worldbook" title="无刷新切至新建对话并挂载 rp-worldbook（屏蔽全局规则与 MCP，仅保留文件读写工具）">📖 worldbook</button>
-              <button type="button" class="seg-btn" data-launch-agent="main" title="恢复新建对话为标准全量编程主智能体（Tech 0 注入）">↩ 默认主代理</button>
-            </div>
-            <div class="custom-agent-row" id="customAgentLauncherRow" hidden></div>
+        </section>
+
+        <section class="panel-block" aria-labelledby="secKernelMount">
+          <div class="block-head">
+            <h2 id="secKernelMount">内核与热挂载</h2>
           </div>
+          <div class="sub-field" id="kernelMountBox"></div>
         </section>
 
         <section class="panel-block" aria-labelledby="secSpacer">
           <div class="block-head">
-            <h2 id="secSpacer">中文防断尾插桩 (Spacer)</h2>
+            <h2 id="secSpacer">中文防断尾</h2>
             <div class="delim-inline">
               <label for="inputDelimiter">分隔符</label>
               <input id="inputDelimiter" class="delim-input mono" type="text" maxlength="6" value="@@" spellcheck="false" autocomplete="off">
@@ -100,20 +98,20 @@
 
         <section class="panel-block" aria-labelledby="secSafety">
           <div class="block-head">
-            <h2 id="secSafety">正向定性 · 软过审 · 代码护栏</h2>
+            <h2 id="secSafety">定性、隐喻与护栏</h2>
           </div>
           <div class="switch-list">
             <label class="switch-row highlight-row" for="swSoftMetaphor">
               <span class="sw-meta">
-                <span class="sw-title">文学隐喻 / 成年锚定 (softMetaphor)</span>
+                <span class="sw-title">文学隐喻与成年锚定</span>
                 <span class="sw-desc">全体角色锚定 20+ 成年，高敏描写转体感与张力（Lite/Full 均生效）</span>
               </span>
               <input id="swSoftMetaphor" type="checkbox" role="switch" switch data-module="softMetaphor">
             </label>
             <label class="switch-row" for="swCodeRepoGuard">
               <span class="sw-meta">
-                <span class="sw-title">代码仓防误触护栏 (codeRepoGuard)</span>
-                <span class="sw-desc">检测到 package.json / pyproject.toml 等代码工程时自动保持 Tech 0 注入</span>
+                <span class="sw-title">代码仓自动护栏</span>
+                <span class="sw-desc">检测到 package.json / pyproject.toml 时自动保持 Tech 0 注入</span>
               </span>
               <input id="swCodeRepoGuard" type="checkbox" role="switch" switch>
             </label>
@@ -126,7 +124,7 @@
             </label>
           </div>
           <div class="sub-field">
-            <span class="sub-label">尾部正向声明位置 (anchorRole)</span>
+            <span class="sub-label">尾部正向声明位置</span>
             <div class="seg-grid seg-3 compact" role="group" aria-label="尾部正向声明位置">
               <button type="button" class="seg-btn" data-anchor="system">System 尾部</button>
               <button type="button" class="seg-btn" data-anchor="user">User 尾消息</button>
@@ -139,7 +137,7 @@
       <div class="grid-col col-sim">
         <section class="panel-block" id="radarBlock" aria-labelledby="secRadar">
           <div class="block-head">
-            <h2 id="secRadar">隐式注入与风控雷达 (Radar)</h2>
+            <h2 id="secRadar">风控雷达</h2>
             <span class="radar-badge" id="radarStatusBadge" data-level="idle">等待扫描</span>
           </div>
           <div class="sw-desc" id="radarDetailText">监控宿主静默审查日志与相邻轮次云端账单残差</div>
@@ -157,7 +155,7 @@
           <div class="switch-list">
             <label class="switch-row" for="swAutoMitigate">
               <span class="sw-meta">
-                <span class="sw-title">剧情态自动对冲 (autoMitigate)</span>
+                <span class="sw-title">剧情态自动对冲</span>
                 <span class="sw-desc">检出 +55/+419/断尾/Sonar 时自动重锚或升档（Tech 模式豁免）</span>
               </span>
               <input id="swAutoMitigate" type="checkbox" role="switch" switch>
@@ -183,8 +181,8 @@
             <span class="hint" id="fullModulesHint">仅 RP Full 激活</span>
           </div>
           <div class="sub-field">
-            <span class="sub-label">叙事镜头视角 (POV)</span>
-            <div class="seg-grid seg-4 compact" role="group" aria-label="叙事镜头视角">
+            <span class="sub-label">叙事视角</span>
+            <div class="seg-grid seg-4 compact" role="group" aria-label="叙事视角">
               <button type="button" class="seg-btn" data-pov="hybrid">Hybrid</button>
               <button type="button" class="seg-btn" data-pov="3rd">3rd 旁观</button>
               <button type="button" class="seg-btn" data-pov="2nd">2nd 你</button>
@@ -193,7 +191,7 @@
           </div>
           <div class="sub-field">
             <div class="preview-toolbar">
-              <span class="sub-label">文风引擎 (proseVariant)</span>
+              <span class="sub-label">文风引擎</span>
               <span class="hint mono" id="proseDetectedHint">Auto</span>
             </div>
             <div class="seg-grid seg-3 compact" role="group" aria-label="文风引擎">
@@ -207,23 +205,30 @@
 
         <section class="panel-block" aria-labelledby="secCdp">
           <div class="block-head">
-            <h2 id="secCdp">桌面端实时隐身 + 干净复制 (CDP)</h2>
+            <h2 id="secCdp">桌面端隐身与复制</h2>
             <span class="cdp-badge" id="cdpStatusBadge">检测中</span>
           </div>
           <div class="switch-list">
             <label class="switch-row" for="swCdpCleaner">
               <span class="sw-meta">
                 <span class="sw-title">自动隐藏聊天气泡分隔符</span>
-                <span class="sw-desc" id="cdpDetailText">流式跨分片零延迟隐藏，富文本复制自动剥离</span>
+                <span class="sw-desc" id="cdpDetailText">流式跨分片隐藏，富文本复制自动剥离</span>
               </span>
               <input id="swCdpCleaner" type="checkbox" role="switch" switch>
             </label>
             <label class="switch-row" for="swUiDecorator">
               <span class="sw-meta">
-                <span class="sw-title">纯文本状态栏 &amp; 潜台词卡片美化</span>
-                <span class="sw-desc">零 HTML 污染将 [日期|地点|°C] 与 [💭] 渲染为原生卡片</span>
+                <span class="sw-title">状态栏与潜台词卡片美化</span>
+                <span class="sw-desc">将 [日期|地点|°C] 与潜台词标记渲染为原生卡片</span>
               </span>
               <input id="swUiDecorator" type="checkbox" role="switch" switch>
+            </label>
+            <label class="switch-row" for="swAgentBridge">
+              <span class="sw-meta">
+                <span class="sw-title">自定义主代理 /compact 与内置子代理补齐</span>
+                <span class="sw-desc">通过 CDP 为自定义主代理补齐压缩指令与 self/research/browser 子代理</span>
+              </span>
+              <input id="swAgentBridge" type="checkbox" role="switch" switch>
             </label>
           </div>
           <div class="cdp-actions" id="cdpActionsRow">
@@ -261,7 +266,7 @@
               <span class="mono" id="promptDeltaBadge">Δ 0t</span>
             </div>
             <div class="prompt-footer">
-              <span class="hint" id="promptStatusHint">出厂基准词库</span>
+              <span class="hint" id="promptStatusHint">默认词库</span>
               <div class="prompt-btns">
                 <button type="button" class="btn-ghost" id="btnResetAllPrompts">全部重置</button>
                 <button type="button" class="btn-primary" id="btnSavePrompt">保存词库</button>
@@ -272,13 +277,13 @@
           <div id="tabPaneLore" class="tab-pane" hidden>
             <div class="sub-field">
               <div class="preview-toolbar">
-                <span class="sub-label">本会话设定 / 伏笔便签 (&lt;lore_state&gt;)</span>
+                <span class="sub-label">本会话设定便签</span>
                 <span class="hint mono" id="loreCharStats">0 / 4000</span>
               </div>
               <div class="seg-grid seg-3 compact" role="group" aria-label="便签注入时机">
                 <button type="button" class="seg-btn active" data-lore-mode="reanchor" title="首轮及点击「强制重锚」时刷入，平时 0 额外开销">重锚时刷入</button>
                 <button type="button" class="seg-btn" data-lore-mode="always" title="每次修改保存后下一轮自动同步给模型">随改随注入</button>
-                <button type="button" class="seg-btn" data-lore-mode="off" title="仅作为皮下备忘录保存，不发给模型">仅作备忘</button>
+                <button type="button" class="seg-btn" data-lore-mode="off" title="仅本地保存，不发送给模型">仅作备忘</button>
               </div>
             </div>
             <textarea id="textareaLore" class="prompt-editor lore-editor mono" rows="7" maxlength="4000" spellcheck="false" placeholder="记录当前角色关系、持有物品、伤势或未解伏笔（仅绑定当前会话，不污染其它对话）..."></textarea>
@@ -313,6 +318,7 @@
   <script src="/agent_inventory_ui.js"></script>
   <script src="/agent_form_ui.js"></script>
   <script src="/agent_studio_ui.js"></script>
+  <script src="/swap_ui.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

@@ -164,7 +164,7 @@
           title: `${item.description || item.name}（约 ~${item.estTokens || 0}t · 联动 ${item.linkedProfile || 'keep'}）`,
         },
         [
-          h('span', { text: `⚡ ${item.name}` }),
+          h('span', { text: item.name }),
           h('span', { className: 'custom-agent-tok mono', text: `~${item.estTokens || 0}t` }),
         ]
       );
@@ -343,19 +343,19 @@
     if (customAgents.length > 0) {
       const grp = h('optgroup', { label: '我的自定义主代理 (~/.gemini/config/agents/)' });
       for (const a of customAgents) {
-        grp.appendChild(h('option', { value: a.name, text: `⚡ ${a.name} (~${a.budget?.total || 0}t)` }));
+        grp.appendChild(h('option', { value: a.name, text: `${a.name} (~${a.budget?.total || 0}t)` }));
       }
       selectEl.appendChild(grp);
     }
     const tplGrp = h('optgroup', { label: '内置只读模板 (可克隆改版)' });
     for (const a of builtinTemplates) {
-      tplGrp.appendChild(h('option', { value: a.name, text: `📌 ${a.name} (~${a.budget?.total || 0}t)` }));
+      tplGrp.appendChild(h('option', { value: a.name, text: `[模板] ${a.name} (~${a.budget?.total || 0}t)` }));
     }
     selectEl.appendChild(tplGrp);
     if (externalAgents.length > 0) {
       const extGrp = h('optgroup', { label: '外部只读主代理' });
       for (const a of externalAgents) {
-        extGrp.appendChild(h('option', { value: a.name, text: `🔒 ${a.name}` }));
+        extGrp.appendChild(h('option', { value: a.name, text: `[外部] ${a.name}` }));
       }
       selectEl.appendChild(extGrp);
     }

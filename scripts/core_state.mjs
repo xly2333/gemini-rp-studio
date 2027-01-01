@@ -87,6 +87,8 @@ export const DEFAULT_STATE = Object.freeze({
   showInlineBadge: true,
   cdpCleanerEnabled: true,
   uiDecoratorEnabled: true,
+  customAgentBridgeEnabled: true,
+  defaultAgentSwapTarget: '',
   autoMitigate: true,
   codeRepoGuard: true,
   forceReanchorSeq: 0,
@@ -148,6 +150,17 @@ export function normalizeState(raw = {}) {
     typeof src.uiDecoratorEnabled === 'boolean'
       ? src.uiDecoratorEnabled
       : DEFAULT_STATE.uiDecoratorEnabled;
+  const customAgentBridgeEnabled =
+    typeof src.customAgentBridgeEnabled === 'boolean'
+      ? src.customAgentBridgeEnabled
+      : DEFAULT_STATE.customAgentBridgeEnabled;
+  const rawSwapTarget = String(src.defaultAgentSwapTarget || '').trim().toLowerCase();
+  const defaultAgentSwapTarget =
+    rawSwapTarget &&
+    !['main', 'default', 'off', 'none'].includes(rawSwapTarget) &&
+    /^[a-z0-9][a-z0-9_-]{1,31}$/.test(rawSwapTarget)
+      ? rawSwapTarget
+      : '';
   const autoMitigate =
     typeof src.autoMitigate === 'boolean' ? src.autoMitigate : DEFAULT_STATE.autoMitigate;
   const codeRepoGuard =
@@ -189,6 +202,8 @@ export function normalizeState(raw = {}) {
     showInlineBadge,
     cdpCleanerEnabled,
     uiDecoratorEnabled,
+    customAgentBridgeEnabled,
+    defaultAgentSwapTarget,
     autoMitigate,
     codeRepoGuard,
     forceReanchorSeq,

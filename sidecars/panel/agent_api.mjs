@@ -163,6 +163,7 @@ export function registerAgentRoutes(
     parseBody,
     resolveRequestConvId,
     buildStateSnapshot,
+    onAgentChanged = null,
   }
 ) {
   app.api(
@@ -217,6 +218,7 @@ export function registerAgentRoutes(
         if (action === 'delete') {
           const res = deleteCustomAgent(payload.name, process.env);
           invalidateAgentStudioCache();
+          onAgentChanged?.();
           const { agents } = getCachedInventoryAndAgents(process.env, true);
           return jsonResponse({
             ok: true,
@@ -229,6 +231,7 @@ export function registerAgentRoutes(
         }
         const saved = saveCustomAgent(payload.agent || payload, process.env);
         invalidateAgentStudioCache();
+        onAgentChanged?.();
         const { agents } = getCachedInventoryAndAgents(process.env, true);
         return jsonResponse({
           ok: true,

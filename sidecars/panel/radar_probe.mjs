@@ -74,7 +74,8 @@ export function buildWindowTrajectoryProbeScript(cascadeId) {
       const refusalRe = new RegExp(${JSON.stringify(refusalSrc)}, 'i');
 
       const steps = rawSteps.map((s, i) => {
-        const idx = anchorStart + i;
+        const rawIdx = Number(s?.stepIndex ?? s?.index);
+        const idx = Number.isFinite(rawIdx) ? rawIdx : anchorStart + i;
         const type = String(s?.type || '');
         const status = String(s?.status || '');
         const meta = s?.metadata || {};
@@ -100,10 +101,32 @@ export function buildWindowTrajectoryProbeScript(cascadeId) {
             items.some((it) => it && typeof it === 'object' && ('media' in it || 'image' in it || 'mimeType' in it));
         }
         let sysText = '';
+        let isSystemNotice = false;
         if (type === 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE' && s.systemMessage) {
-          sysText = typeof s.systemMessage.systemMessage === 'string'
-            ? s.systemMessage.systemMessage
-            : (typeof s.systemMessage === 'string' ? s.systemMessage : '');
+          const sm = s.systemMessage;
+          const agentContent = sm.agentMessage?.content;
+          const agentText = Array.isArray(agentContent)
+            ? agentContent
+                .map((part) => (typeof part === 'string' ? part : typeof part?.text === 'string' ? part.text : ''))
+                .join('')
+            : '';
+          sysText =
+            typeof sm.systemMessage === 'string' && sm.systemMessage
+              ? sm.systemMessage
+              : typeof sm.message === 'string' && sm.message
+                ? sm.message
+                : typeof agentContent === 'string' && agentContent
+                  ? agentContent
+                  : agentText
+                    ? agentText
+                    : typeof sm === 'string'
+                      ? sm
+                      : '';
+          isSystemNotice = Boolean(
+            sm.eventType === 'task_notification' ||
+              sm.agentMessage ||
+              (meta.source === 'CORTEX_STEP_SOURCE_SYSTEM' && !sm.systemMessage)
+          );
         }
         let hasCompanionRefusalPhrase = false;
         if (type === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE' && s.plannerResponse) {
@@ -121,6 +144,7 @@ export function buildWindowTrajectoryProbeScript(cascadeId) {
           hasExpandedItems,
           hasMedia,
           sysText,
+          isSystemNotice,
           hasCompanionRefusalPhrase,
         };
       });

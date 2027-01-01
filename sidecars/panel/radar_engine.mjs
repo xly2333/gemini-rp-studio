@@ -77,7 +77,6 @@ export class RadarEngine {
     this.evalLocksByConv = new Map();
     this.lastProbeSeqByConv = new Map();
     this.probeSeq = 0;
-    this.lastSnapshot = buildIdleSnapshot('');
   }
 
   getSnapshot(convId = '') {
@@ -124,9 +123,6 @@ export class RadarEngine {
       updatedAt: Date.now(),
     };
     lruSet(this.snapshotsByConv, cleanId, updated, MAX_CONV_SNAPSHOTS);
-    if (this.lastSnapshot?.conversationId === cleanId) {
-      this.lastSnapshot = updated;
-    }
     return updated;
   }
 
@@ -209,12 +205,21 @@ export class RadarEngine {
       if (pages.length === 0) {
         return { ok: false, conversationId: cleanTarget, error: 'no_active_chat_tab' };
       }
-      let chosen = pages[0];
-      let convId = cleanTarget;
+      let chosen = null;
+      let convId = '';
       if (cleanTarget) {
-        const matched = pages.find((p) => String(p.url).includes(cleanTarget));
-        if (matched) chosen = matched;
+        const targetLower = cleanTarget.toLowerCase();
+        chosen =
+          pages.find((p) => {
+            const m = CHAT_URL_CONV_RE.exec(String(p.url || ''));
+            return m && m[1].toLowerCase() === targetLower;
+          }) || null;
+        if (!chosen) {
+          return { ok: false, conversationId: cleanTarget, error: 'target_conv_not_found' };
+        }
+        convId = cleanTarget;
       } else {
+        chosen = pages[0];
         const m = CHAT_URL_CONV_RE.exec(String(chosen.url));
         convId = m ? m[1] : '';
       }
@@ -506,7 +511,6 @@ export class RadarEngine {
     if (hasConcreteConv) {
       lruSet(this.snapshotsByConv, convId, snapshot, MAX_CONV_SNAPSHOTS);
       if (probeSeq > 0) lruSet(this.lastProbeSeqByConv, convId, probeSeq, MAX_SESSION_TRACKERS);
-      this.lastSnapshot = snapshot;
     }
     return snapshot;
   }
@@ -517,8 +521,14 @@ export class RadarEngine {
     if (!force && this.inFlightByKey.has(bucketKey)) {
       return this.inFlightByKey.get(bucketKey);
     }
+    const prevInFlight = force ? this.inFlightByKey.get(bucketKey) : null;
     const myProbeSeq = ++this.probeSeq;
     const task = (async () => {
+      if (prevInFlight) {
+        try {
+          await prevInFlight;
+        } catch {}
+      }
       const sample = await this.probeActiveWindowSample(cleanTarget);
       return this.evaluateSample(sample, { force: Boolean(force), probeSeq: myProbeSeq });
     })().finally(() => {

@@ -4,17 +4,42 @@ import path from 'node:path';
 import { sanitizeDelimiter } from '../../scripts/core_state.mjs';
 import { DOM_CLEANER_VERSION, installDomCleanerInWindow } from './dom_cleaner.mjs';
 import {
+  AGENT_BRIDGE_VERSION,
+  buildClientAgentBridgeScript,
+  installAgentBridgeInWindow,
+} from './cdp_agent_bridge.mjs';
+import {
+  DEFAULT_SWAP_VERSION,
+  buildClientDefaultSwapScript,
+  installDefaultSwapInWindow,
+} from './cdp_default_swap.mjs';
+import {
+  TOPBAR_CAPSULE_VERSION,
+  buildClientTopbarCapsuleScript,
+  installTopbarCapsuleInWindow,
+} from './cdp_topbar_capsule.mjs';
+import { processAutoContinueQueue } from './cdp_auto_continue.mjs';
+import {
   DOM_DECORATOR_VERSION,
   buildClientDecoratorScript,
   installDomDecoratorInWindow,
 } from './dom_decorator.mjs';
 
 export {
+  AGENT_BRIDGE_VERSION,
+  DEFAULT_SWAP_VERSION,
   DOM_CLEANER_VERSION,
   DOM_DECORATOR_VERSION,
+  TOPBAR_CAPSULE_VERSION,
+  buildClientAgentBridgeScript,
   buildClientDecoratorScript,
+  buildClientDefaultSwapScript,
+  buildClientTopbarCapsuleScript,
+  installAgentBridgeInWindow,
+  installDefaultSwapInWindow,
   installDomCleanerInWindow,
   installDomDecoratorInWindow,
+  installTopbarCapsuleInWindow,
 };
 
 export function buildClientCleanerScript(
@@ -199,10 +224,42 @@ function isEligibleChatTarget(target) {
   return true;
 }
 
+function defaultSubStatus() {
+  return {
+    agentBridge: {
+      enabled: true,
+      connectedWindows: 0,
+      patchedRequests: 0,
+      lastAgent: '',
+    },
+    defaultSwap: {
+      active: false,
+      target: '',
+      toolCount: 0,
+      connectedWindows: 0,
+      swappedStarts: 0,
+      singleTurns: 0,
+      orcTurns: 0,
+      dynamicTurns: 0,
+      legacyTurns: 0,
+      slashPatches: 0,
+      overrideConvCount: 0,
+    },
+  };
+}
+
 export class CdpCleanerDaemon {
-  constructor({ getState, getExtraDelimiters = null, pollIntervalMs = 3000 } = {}) {
+  constructor({
+    getState,
+    getExtraDelimiters = null,
+    getDefaultSwapProfile = null,
+    getCapsuleConfig = null,
+    pollIntervalMs = 3000,
+  } = {}) {
     this.getState = getState;
     this.getExtraDelimiters = getExtraDelimiters;
+    this.getDefaultSwapProfile = getDefaultSwapProfile;
+    this.getCapsuleConfig = getCapsuleConfig;
     this.pollIntervalMs = pollIntervalMs;
     this.timer = null;
     this.syncInFlight = null;
@@ -216,6 +273,7 @@ export class CdpCleanerDaemon {
       targets: [],
       lastSyncAt: 0,
       lastError: '',
+      ...defaultSubStatus(),
     };
   }
 
@@ -236,14 +294,34 @@ export class CdpCleanerDaemon {
   }
 
   getStatus() {
-    return { ...this.status };
+    try {
+      return structuredClone(this.status);
+    } catch {
+      return { ...this.status };
+    }
   }
 
-  async syncNow(overrideDelimiter, overrideEnabled, overrideDecoratorEnabled, { force = false } = {}) {
+  _setNegativeCache(port) {
+    if (!port) return;
+    if (this.negativePortCache.size >= 64) {
+      const oldest = this.negativePortCache.keys().next().value;
+      if (oldest !== undefined) this.negativePortCache.delete(oldest);
+    }
+    this.negativePortCache.set(port, Date.now());
+  }
+
+  async syncNow(overrideDelimiter, overrideEnabled, overrideDecoratorEnabled, opts = {}) {
+    const {
+      force = false,
+      agentBridgeEnabled = undefined,
+      invalidateBridgeCache = false,
+    } = opts && typeof opts === 'object' ? opts : {};
     const hasOverride =
       overrideDelimiter !== undefined ||
       overrideEnabled !== undefined ||
-      overrideDecoratorEnabled !== undefined;
+      overrideDecoratorEnabled !== undefined ||
+      agentBridgeEnabled !== undefined ||
+      Boolean(invalidateBridgeCache);
     if (this.syncInFlight) {
       if (hasOverride || force) {
         this.pendingOverride = {
@@ -259,6 +337,13 @@ export class CdpCleanerDaemon {
             overrideDecoratorEnabled !== undefined
               ? overrideDecoratorEnabled
               : this.pendingOverride?.decoratorEnabled,
+          agentBridgeEnabled:
+            agentBridgeEnabled !== undefined
+              ? agentBridgeEnabled
+              : this.pendingOverride?.agentBridgeEnabled,
+          invalidateBridgeCache: Boolean(
+            invalidateBridgeCache || this.pendingOverride?.invalidateBridgeCache
+          ),
           force: Boolean(force || this.pendingOverride?.force),
         };
       }
@@ -268,16 +353,27 @@ export class CdpCleanerDaemon {
       let nextDelim = overrideDelimiter;
       let nextEnabled = overrideEnabled;
       let nextDecorator = overrideDecoratorEnabled;
+      let nextBridge = agentBridgeEnabled;
+      let nextInvalidate = Boolean(invalidateBridgeCache);
       let nextForce = Boolean(force);
       let result = null;
       while (true) {
-        result = await this._runSync(nextDelim, nextEnabled, nextDecorator, nextForce);
+        result = await this._runSync(
+          nextDelim,
+          nextEnabled,
+          nextDecorator,
+          nextForce,
+          nextBridge,
+          nextInvalidate
+        );
         if (!this.pendingOverride) break;
         const pending = this.pendingOverride;
         this.pendingOverride = null;
         nextDelim = pending.delimiter;
         nextEnabled = pending.enabled;
         nextDecorator = pending.decoratorEnabled;
+        nextBridge = pending.agentBridgeEnabled;
+        nextInvalidate = Boolean(pending.invalidateBridgeCache);
         nextForce = Boolean(pending.force);
       }
       return result;
@@ -287,7 +383,14 @@ export class CdpCleanerDaemon {
     return this.syncInFlight;
   }
 
-  async _runSync(overrideDelimiter, overrideEnabled, overrideDecoratorEnabled, force = false) {
+  async _runSync(
+    overrideDelimiter,
+    overrideEnabled,
+    overrideDecoratorEnabled,
+    force = false,
+    overrideBridgeEnabled = undefined,
+    invalidateBridgeCache = false
+  ) {
     const currentState = typeof this.getState === 'function' ? this.getState() : {};
     const delimiter = sanitizeDelimiter(
       overrideDelimiter !== undefined ? overrideDelimiter : currentState.delimiter,
@@ -301,6 +404,10 @@ export class CdpCleanerDaemon {
       overrideDecoratorEnabled !== undefined
         ? Boolean(overrideDecoratorEnabled)
         : Boolean(currentState.uiDecoratorEnabled ?? true);
+    const bridgeEnabled =
+      overrideBridgeEnabled !== undefined
+        ? Boolean(overrideBridgeEnabled)
+        : Boolean(currentState.customAgentBridgeEnabled ?? true);
     const extraDelims =
       typeof this.getExtraDelimiters === 'function' ? this.getExtraDelimiters() : [];
 
@@ -314,6 +421,7 @@ export class CdpCleanerDaemon {
         targets: [],
         lastSyncAt: Date.now(),
         lastError: '',
+        ...defaultSubStatus(),
       };
       return this.status;
     }
@@ -325,7 +433,9 @@ export class CdpCleanerDaemon {
       Date.now() - negTs < 15_000 &&
       overrideDelimiter === undefined &&
       overrideEnabled === undefined &&
-      overrideDecoratorEnabled === undefined
+      overrideDecoratorEnabled === undefined &&
+      overrideBridgeEnabled === undefined &&
+      !invalidateBridgeCache
     ) {
       this.status = {
         ...this.status,
@@ -343,7 +453,7 @@ export class CdpCleanerDaemon {
       const ver = await fetchJsonWithTimeout(`http://127.0.0.1:${portInfo.port}/json/version`, 800);
       const ua = `${ver?.['User-Agent'] || ''} ${ver?.Browser || ''}`;
       if (!/Antigravity|Electron/i.test(ua)) {
-        this.negativePortCache.set(portInfo.port, Date.now());
+        this._setNegativeCache(portInfo.port);
         this.status = {
           portStatus: 'not_antigravity',
           port: portInfo.port,
@@ -352,12 +462,13 @@ export class CdpCleanerDaemon {
           targets: [],
           lastSyncAt: Date.now(),
           lastError: `Unexpected browser UA: ${ua.slice(0, 80)}`,
+          ...defaultSubStatus(),
         };
         return this.status;
       }
       this.negativePortCache.delete(portInfo.port);
     } catch (err) {
-      this.negativePortCache.set(portInfo.port, Date.now());
+      this._setNegativeCache(portInfo.port);
       this.status = {
         portStatus: 'unreachable',
         port: portInfo.port,
@@ -366,6 +477,7 @@ export class CdpCleanerDaemon {
         targets: [],
         lastSyncAt: Date.now(),
         lastError: err?.message || 'Port probe timeout',
+        ...defaultSubStatus(),
       };
       return this.status;
     }
@@ -380,12 +492,36 @@ export class CdpCleanerDaemon {
         : [];
       const cleanerCall = buildClientCleanerScript(delimiter, enabled, extraDelims);
       const decoratorCall = buildClientDecoratorScript(decoratorEnabled);
-      const script = `(() => { const c = ${cleanerCall}; const d = ${decoratorCall}; return c && c.skipped ? c : { cleaner: c, decorator: d }; })()`;
+      const bridgeCall = buildClientAgentBridgeScript(bridgeEnabled, {
+        invalidateCache: Boolean(invalidateBridgeCache),
+      });
+      const swapProfile =
+        typeof this.getDefaultSwapProfile === 'function' ? this.getDefaultSwapProfile() : null;
+      const swapCall = buildClientDefaultSwapScript(swapProfile);
+      const baseScript = `(() => { const c = ${cleanerCall}; if (c && c.skipped) return c; const d = ${decoratorCall}; const b = ${bridgeCall}; const s = ${swapCall};`;
+      const defaultCapCfg = typeof this.getCapsuleConfig === 'function' ? this.getCapsuleConfig('') : null;
+      const defaultCapCall = defaultCapCfg ? buildClientTopbarCapsuleScript(defaultCapCfg) : 'null';
+      const urlConvRe = /\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
       const activeTargets = [];
+      let patchedRequests = 0;
+      let lastAgent = '';
+      let swappedStarts = 0;
+      let singleTurns = 0;
+      let orcTurns = 0;
+      let dynamicTurns = 0;
+      let legacyTurns = 0;
+      let slashPatches = 0;
+      let overrideConvCount = 0;
 
       await Promise.all(
         candidates.map(async (target) => {
           try {
+            const mCid = urlConvRe.exec(String(target.url || ''));
+            const tCid = mCid ? mCid[1] : '';
+            const capCall = tCid && typeof this.getCapsuleConfig === 'function'
+              ? (() => { const cfg = this.getCapsuleConfig(tCid); return cfg ? buildClientTopbarCapsuleScript(cfg) : 'null'; })()
+              : defaultCapCall;
+            const script = `${baseScript} const k = ${capCall}; return { cleaner: c, decorator: d, bridge: b, swap: s, capsule: k }; })()`;
             const evalRes = await evaluateOverCdpWebSocket(
               target.webSocketDebuggerUrl,
               script,
@@ -393,6 +529,21 @@ export class CdpCleanerDaemon {
             );
             if (evalRes && evalRes.skipped === 'self_panel') {
               return;
+            }
+            const st = evalRes?.bridge?.stats;
+            if (st) {
+              patchedRequests += Number(st.patchedRequests || 0);
+              if (st.lastAgent) lastAgent = String(st.lastAgent);
+            }
+            const sw = evalRes?.swap?.stats;
+            if (sw) {
+              swappedStarts += Number(sw.swappedStarts || 0);
+              singleTurns += Number(sw.singleTurns || 0);
+              orcTurns += Number(sw.orcTurns || 0);
+              dynamicTurns += Number(sw.dynamicTurns || 0);
+              legacyTurns += Number(sw.legacyTurns || 0);
+              slashPatches += Number(sw.slashPatches || 0);
+              overrideConvCount = Math.max(overrideConvCount, Number(sw.overrideConvCount || 0));
             }
             activeTargets.push({
               id: target.id || '',
@@ -405,6 +556,25 @@ export class CdpCleanerDaemon {
         })
       );
 
+      if (enabled && activeTargets.length > 0) {
+        void processAutoContinueQueue({
+          candidates,
+          evaluateOverCdpWebSocket,
+        }).catch(() => {});
+      }
+
+      const swapActiveTarget =
+        swapProfile?.globalDefault?.target || swapProfile?.target || '';
+      const swapActiveToolCount =
+        swapProfile?.globalDefault?.toolCount ?? swapProfile?.toolCount ?? 0;
+      const swapHasAny = Boolean(
+        swapProfile &&
+          (swapProfile.globalDefault ||
+            swapProfile.pendingNewConv ||
+            Object.keys(swapProfile.byConv || {}).length > 0 ||
+            swapProfile.customAgentSpec)
+      );
+
       this.status = {
         portStatus: enabled ? 'active' : 'paused',
         port: portInfo.port,
@@ -413,6 +583,25 @@ export class CdpCleanerDaemon {
         targets: activeTargets,
         lastSyncAt: Date.now(),
         lastError: '',
+        agentBridge: {
+          enabled: bridgeEnabled,
+          connectedWindows: activeTargets.length,
+          patchedRequests,
+          lastAgent,
+        },
+        defaultSwap: {
+          active: Boolean(swapHasAny && activeTargets.length > 0),
+          target: swapActiveTarget,
+          toolCount: swapActiveToolCount,
+          connectedWindows: activeTargets.length,
+          swappedStarts,
+          singleTurns,
+          orcTurns,
+          dynamicTurns,
+          legacyTurns,
+          slashPatches,
+          overrideConvCount,
+        },
       };
       return this.status;
     } catch (err) {
@@ -424,6 +613,7 @@ export class CdpCleanerDaemon {
         targets: [],
         lastSyncAt: Date.now(),
         lastError: err?.message || 'Failed to enumerate CDP targets',
+        ...defaultSubStatus(),
       };
       return this.status;
     }

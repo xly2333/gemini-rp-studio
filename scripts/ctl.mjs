@@ -3,6 +3,7 @@ import { applyLinkedProfileAfterLaunch } from '../sidecars/panel/agent_api.mjs';
 import { launchAgentInDesktopWindow } from '../sidecars/panel/cdp_agent_launcher.mjs';
 import { getLaunchableAgentsMap, listStudioAgents } from './agent_factory.mjs';
 import { collectContextInventory } from './context_inventory.mjs';
+import { handleMountCommand } from './ctl_mount.mjs';
 import {
   MODULE_KEYS,
   VALID_ANCHOR_ROLES,
@@ -413,6 +414,11 @@ async function main() {
       return;
     }
 
+    if (cmd === 'mount') {
+      handleMountCommand(args.slice(1), { convId, forceGlobal, asJson });
+      return;
+    }
+
     if (cmd === 'lore') {
       const sub = String(args[1] || 'show').toLowerCase();
       if (sub === 'show') {
@@ -459,7 +465,7 @@ async function main() {
     }
 
     throw new Error(
-      `Unknown command "${cmd}". Commands: status, scope, profile, spacer, toggle, pov, prose, anchor, reanchor, reset, clone, inventory, agent, lore, export, import`
+      `Unknown command "${cmd}". Commands: status, scope, profile, spacer, toggle, pov, prose, anchor, reanchor, reset, clone, inventory, agent, mount, lore, export, import`
     );
   } catch (err) {
     console.error(`[RP Studio Error] ${err.message}`);

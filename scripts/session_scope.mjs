@@ -136,6 +136,8 @@ function buildCleanSessionDefault(globalState) {
     delimiter: globalState.delimiter,
     cdpCleanerEnabled: globalState.cdpCleanerEnabled,
     uiDecoratorEnabled: globalState.uiDecoratorEnabled,
+    customAgentBridgeEnabled: globalState.customAgentBridgeEnabled,
+    defaultAgentSwapTarget: globalState.defaultAgentSwapTarget,
     showInlineBadge: globalState.showInlineBadge,
     codeRepoGuard: globalState.codeRepoGuard,
   });
@@ -146,6 +148,8 @@ function mergeHostFlags(sessionState, globalState) {
     ...sessionState,
     cdpCleanerEnabled: globalState.cdpCleanerEnabled,
     uiDecoratorEnabled: globalState.uiDecoratorEnabled,
+    customAgentBridgeEnabled: globalState.customAgentBridgeEnabled,
+    defaultAgentSwapTarget: globalState.defaultAgentSwapTarget,
   });
 }
 
@@ -282,6 +286,12 @@ export function saveEffectiveState(
     }
     if (next.uiDecoratorEnabled !== current.uiDecoratorEnabled) {
       changedHost.uiDecoratorEnabled = next.uiDecoratorEnabled;
+    }
+    if (next.customAgentBridgeEnabled !== current.customAgentBridgeEnabled) {
+      changedHost.customAgentBridgeEnabled = next.customAgentBridgeEnabled;
+    }
+    if (next.defaultAgentSwapTarget !== current.defaultAgentSwapTarget) {
+      changedHost.defaultAgentSwapTarget = next.defaultAgentSwapTarget;
     }
     if (Object.keys(changedHost).length > 0) {
       hostPatch = changedHost;

@@ -39,6 +39,7 @@
 | **HTTP 容错/跨站 `403` 防护、词库 `16 KB` 语法门禁与提交编码门禁**（`parseBody` 兼容非 JSON 查询串与 `128 KB` 上限、`validatePromptSyntax` 拦截超限与告警粘连符、`.git/hooks/pre-commit` 拦截 `>=20KB`/BOM/CRLF/密钥前缀） | `sidecars/panel/http_security.mjs` + `scripts/selftest_dom_and_http.mjs` |
 | **零全局规则纯净扮演主代理、工坊安全白名单、桌面启动器与零节点增删 CDP 卡片装饰器**（`agents/{rp-pure,rp-worldbook}.md` 必含 `excludeDefaultComponents: true` + `inheritCustomizations: false` + `inheritMcp: false`；`rules`/`skills`/`hooks` 路径白名单防任意读盘；`cdp_agent_launcher.mjs` + `POST /api/launch-agent`；`dom_decorator.mjs` v1 仅设 `data-rp-card` 属性且自包含闭包零外部变量引用） | `scripts/selftest.mjs` 串联 `selftest_dom_and_http.mjs`、`selftest_radar.mjs`、`selftest_agents.mjs`、`selftest_v160.mjs`、`selftest_v161.mjs`（`38/38` 全绿）+ `agy plugin validate --strict` |
 | **Antigravity 2.43.1 真机雷达契约与末写清单同步顺序**（宿主裁剪历史 `systemPrompt`/`tools` 必须由 `sessionTrackers` 跨轮记忆真实基线；`prev.stepIndices` 工具步跨轮豁免；下轮账单含 `prev.outputTokens` 思考结转；跨模型切换豁免；`sync_host.mjs` 严格最后原子落盘 `hooks.json` 与 `plugin.json` 防 Sidecar 抢跑重载） | `scripts/selftest_v161.mjs`（6 组真机契约回归）+ `scripts/sync_host.mjs --check` |
+| **浮层按按钮下方居中 + 去 AI 味 `>=12px` 字号与无双标题门禁**（悬停卡片与悬浮窗均按 `capBtn` 中心对齐并在侧栏/视口夹紧；`floating=1` 服务端直注 `data-floating="1"` 隐藏重复标题；全界面最小字号 `>=12px` 且无装饰性 emoji；视觉规范见 `docs/DESIGN.md`） | `scripts/selftest_v195_ui.mjs` + `scripts/selftest_v190.mjs`（已反证拦截右对齐回归）+ 真机截图 |
 
 ## 4. 一键验收与同步命令
 

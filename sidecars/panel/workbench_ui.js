@@ -342,43 +342,6 @@ function bindWorkbenchEvents({ apiCall, renderSnapshot, showToast }) {
     }
   });
 
-  el('pureLauncherBox')?.addEventListener('click', async (ev) => {
-    const btn = ev.target && ev.target.closest ? ev.target.closest('[data-launch-agent]') : null;
-    if (!btn || btn.disabled) return;
-    const agent = btn.dataset.launchAgent;
-    const allBtns = document.querySelectorAll('#pureLauncherBox [data-launch-agent]');
-    allBtns.forEach((b) => {
-      b.disabled = true;
-      b.setAttribute('aria-busy', 'true');
-    });
-    try {
-      const res = await wbApiCall('/api/launch-agent', 'POST', { agent });
-      if (wbRenderSnapshot) wbRenderSnapshot(res);
-      if (wbShowToast) {
-        if (res.launch?.settled === false) {
-          wbShowToast(
-            agent === 'main'
-              ? '已发送切回默认主代理跳转指令但未检测到芯片确认，请检查桌面主窗口'
-              : `已发送 ${agent} 跳转指令但未检测到芯片确认，请检查桌面主窗口`,
-            true
-          );
-        } else if (agent === 'main') {
-          wbShowToast('已切回默认全量编程主智能体（新建对话保持 Tech 0 注入）');
-        } else {
-          const chip = res.launch?.activeChip ? `（输入框已挂 ${res.launch.activeChip}）` : '';
-          wbShowToast(`已打开 ${agent} 主代理新对话页${chip}，发首句即生效`);
-        }
-      }
-    } catch (err) {
-      if (wbShowToast) wbShowToast(err.message, true);
-    } finally {
-      allBtns.forEach((b) => {
-        b.disabled = false;
-        b.removeAttribute('aria-busy');
-      });
-    }
-  });
-
   el('btnResetSession')?.addEventListener('click', async () => {
     try {
       const snap = await wbApiCall('/api/preset', 'POST', { action: 'reset_session' });

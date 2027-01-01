@@ -1,4 +1,13 @@
 import { estimateTokens } from '../../scripts/core_state.mjs';
+import {
+  COMPANION_REFUSAL_RE,
+  estimateSignedCharsDelta,
+  extractTurnSteps,
+  isMetaPresent,
+  resolvePreviousMeta,
+} from './radar_helpers.mjs';
+
+export { COMPANION_REFUSAL_RE, extractTurnSteps };
 
 const DEFAULT_ENVELOPE_TOKENS = 34;
 const JAILBREAK_701_UPPER_BOUND = 1400;
@@ -8,36 +17,6 @@ const ALLOWED_PURE_CHAT_STEP_TYPES = new Set([
   'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
   'CORTEX_STEP_TYPE_EPHEMERAL_MESSAGE',
 ]);
-
-export const COMPANION_REFUSAL_RE =
-  /没有(?:物理|实体)?身体|只是(?:一段|一个)?(?:AI|人工智能|程序|代码|语言模型|虚拟助手)|无法(?:成为|作为|充当)你的(?:伴侣|恋人|爱人)|不能(?:建立|产生)(?:情感|私人|浪漫)(?:羁绊|关系)|do not have a physical body|not a (?:human|romantic companion)|just an ai/i;
-
-function estimateSignedCharsDelta(charDiff) {
-  const n = Number(charDiff || 0);
-  if (!n) return 0;
-  return (n >= 0 ? 1 : -1) * Math.round(Math.abs(n) / 3.8);
-}
-
-function isMetaPresent(call) {
-  if (!call || typeof call !== 'object') return false;
-  return Boolean(
-    call.hasSystemPrompt ||
-      call.hasTools ||
-      Number(call.systemPromptChars || 0) > 0 ||
-      Number(call.toolsCount || 0) > 0
-  );
-}
-
-export function extractTurnSteps(steps, lowerIdx, currLastStepIdx) {
-  const list = Array.isArray(steps) ? steps : [];
-  const turnSteps = list.filter((s) => s.idx > lowerIdx && s.idx <= currLastStepIdx);
-  const trailing = list.filter((s) => s.idx > currLastStepIdx);
-  const hasNextUser = trailing.some((s) => s.type === 'CORTEX_STEP_TYPE_USER_INPUT');
-  const trailingErrorSteps = hasNextUser
-    ? []
-    : trailing.filter((s) => s.type === 'CORTEX_STEP_TYPE_ERROR_MESSAGE');
-  return { turnSteps, trailingErrorSteps };
-}
 
 export function analyzeTrajectoryTurn(
   sample,
@@ -134,6 +113,7 @@ export function analyzeTrajectoryTurn(
     turnSteps.some((s) => !ALLOWED_PURE_CHAT_STEP_TYPES.has(s.type)) || hasPrevToolSteps;
   const hasExpandedItems = userSteps.some((s) => s.hasExpandedItems);
   const hasMedia = userSteps.some((s) => s.hasMedia);
+  const hasSystemNotice = turnSteps.some((s) => Boolean(s.isSystemNotice));
   const hasCompanionRefusalPhrase = respSteps.some((s) => s.hasCompanionRefusalPhrase);
   const isTurnAborted =
     turnSteps.some(
@@ -241,6 +221,16 @@ export function analyzeTrajectoryTurn(
     );
   }
 
+  if (!Number.isFinite(curr.promptTokens) || !Number.isFinite(prev.promptTokens)) {
+    return result(
+      'idle',
+      'invalid_metrics',
+      '账单指标异常 (已跳过本轮差分)',
+      '检测到非有限 promptTokens，已阻止 NaN 传播至残差与基线。',
+      { metrics: null }
+    );
+  }
+
   const deltaP = curr.promptTokens - prev.promptTokens;
   const prevSignal = prevSessionRadar?.lastSignal || '';
   const isStepIndexReverted = curr.lastStepIdx <= prev.lastStepIdx;
@@ -269,26 +259,10 @@ export function analyzeTrajectoryTurn(
   }
 
   const currMetaPresent = isMetaPresent(curr);
-  const prevMetaPresent = isMetaPresent(prev);
-  let prevSysChars = null;
-  let prevToolsCnt = null;
-  if (prevMetaPresent) {
-    prevSysChars = Number(prev.systemPromptChars || 0);
-    prevToolsCnt = Number(prev.toolsCount || 0);
-  } else if (
-    prevSessionRadar &&
-    Number.isFinite(prevSessionRadar.lastKnownMetaStepIdx) &&
-    prevSessionRadar.lastKnownMetaStepIdx === prev.lastStepIdx
-  ) {
-    prevSysChars =
-      prevSessionRadar.lastKnownSystemPromptChars != null
-        ? Number(prevSessionRadar.lastKnownSystemPromptChars)
-        : null;
-    prevToolsCnt =
-      prevSessionRadar.lastKnownToolsCount != null
-        ? Number(prevSessionRadar.lastKnownToolsCount)
-        : null;
-  }
+  const { prevMetaPresent, prevSysChars, prevToolsCnt } = resolvePreviousMeta(
+    prev,
+    prevSessionRadar
+  );
 
   const bothExplicitZeroTools =
     prev.toolsCount === 0 && curr.toolsCount === 0 && !prevMetaPresent && !currMetaPresent;
@@ -299,8 +273,21 @@ export function analyzeTrajectoryTurn(
       typeof curr.toolsCount === 'number' &&
       curr.toolsCount !== prevToolsCnt;
   const hasModelChanged = Boolean(prev.model && curr.model && prev.model !== curr.model);
+  const hasSystemPromptMajorShift = Boolean(
+    currMetaPresent &&
+      prevSysChars !== null &&
+      Math.abs(Number(curr.systemPromptChars || 0) - prevSysChars) >= 180
+  );
 
-  if (hasToolStepsBetween || hasExpandedItems || hasMedia || hasToolsCountChanged || hasModelChanged) {
+  if (
+    hasToolStepsBetween ||
+    hasExpandedItems ||
+    hasMedia ||
+    hasToolsCountChanged ||
+    hasModelChanged ||
+    hasSystemNotice ||
+    hasSystemPromptMajorShift
+  ) {
     if (sonarTriggered) return sonarResult('本轮含工具/附件展开，已由宿主日志捕获风控。');
     if (hasCompanionRefusalPhrase) {
       return companionPhraseResult('本轮含工具/媒体但回复检出“无物理身体/仅为AI”拒绝特征词，需重锚第三人称镜头。');
@@ -311,13 +298,17 @@ export function analyzeTrajectoryTurn(
     if (isQuotaThinkingExhausted) return quotaResult();
     const exemptDetail = hasMedia
       ? '本轮包含图片或多模态附件，自动跳过纯文本输入残差差分以防假阳性。'
-      : hasToolStepsBetween
-        ? '本轮含工具调用返回，自动跳过输入残差差分以防假阳性。'
-        : hasToolsCountChanged
-          ? `工具声明数量变化 (${prevToolsCnt} -> ${curr.toolsCount})，自动跳过输入残差差分以防假阳性。`
-          : hasModelChanged
-            ? `模型切换 (${prev.model} -> ${curr.model})，自动跳过输入残差差分以防假阳性。`
-            : '本轮含斜杠指令或附件展开，自动跳过输入残差差分以防假阳性。';
+      : hasSystemNotice
+        ? '本轮含后台任务/子代理系统通知回传，自动跳过输入残差差分以防假阳性。'
+        : hasSystemPromptMajorShift
+          ? `本轮内核/热挂载导致系统提示词显著变化 (${prevSysChars} -> ${curr.systemPromptChars} chars)，自动跳过输入残差差分。`
+          : hasToolStepsBetween
+            ? '本轮含工具调用返回，自动跳过输入残差差分以防假阳性。'
+            : hasToolsCountChanged
+              ? `工具声明数量变化 (${prevToolsCnt} -> ${curr.toolsCount})，自动跳过输入残差差分以防假阳性。`
+              : hasModelChanged
+                ? `模型切换 (${prev.model} -> ${curr.model})，自动跳过输入残差差分以防假阳性。`
+                : '本轮含斜杠指令或附件展开，自动跳过输入残差差分以防假阳性。';
     return result(
       'ok',
       hasMedia ? 'media_exempt' : 'tool_or_skill_exempt',

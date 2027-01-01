@@ -1,7 +1,7 @@
 # Gemini RP Studio 交接与零上下文 AI 接手台账 (`HANDOFF.md`)
 
-> **最后更新**：2027-01-01 · **版本**：`v1.6.1`（`73` 仓文件 / 同步 `72` 宿主文件；真机轨迹实证闭环 + 3 路 Gemini Carbon 全仓复检加固 + 跨端/托管主代理全量接手知识归档：根治 Antigravity `2.43.1` 宿主 4 项真机契约差异——① 历史 `generatorMetadata` 裁剪 `systemPrompt`/`tools` 致盲差分、② 上轮 `prev.stepIndices` 工具步跨轮漏判、③ `prev.outputTokens` 含思考 Token 结转计费导致高思考纯对话误报 `+419/+701`、④ 跨模型切换豁免；修复 `sync_host.mjs` 先写 `plugin.json` 重载竞态与 7 项 P1/P2 边角加固，新增 `selftest_v161.mjs` 合计 **`38/38`** 全量自检全绿）。
-> **接手首读顺序**：① 本文件 `HANDOFF.md` → ② [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) → ③ [`docs/CROSS_SURFACE_AND_OPS_HANDOFF.md`](docs/CROSS_SURFACE_AND_OPS_HANDOFF.md) → ④ [`docs/AGENT_STUDIO_GUIDE.md`](docs/AGENT_STUDIO_GUIDE.md) → ⑤ [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) → ⑥ [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md)。
+> **最后更新**：2027-01-02 · **版本**：`v1.9.6`（`96` 仓文件 / 同步 `95` 宿主文件；悬停卡片与悬浮窗均按顶栏按钮中心正下方居中并避让侧栏夹紧（实测 `deltaCenter = 0px`）；完成全套 `/de-slop` 去 AI 味精修（服务端注入 `data-floating="1"` 消灭双标题、壳层底色对齐、全界面字号 `>= 12px`、去中英括号双写与装饰 emoji），规范沉淀至 `docs/DESIGN.md`；**`64/64`** 自检全绿且已反证）。
+> **接手首读顺序**：① 本文件 `HANDOFF.md` → ② [`docs/DEFAULT_AGENT_SWAP_AND_HOST_INTERNALS.md`](docs/DEFAULT_AGENT_SWAP_AND_HOST_INTERNALS.md)（`v1.6.3`–`v1.8.1` 全量底层实证、动态热挂载与实战工作流）→ ③ [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) → ④ [`docs/CROSS_SURFACE_AND_OPS_HANDOFF.md`](docs/CROSS_SURFACE_AND_OPS_HANDOFF.md) → ⑤ [`docs/AGENT_STUDIO_GUIDE.md`](docs/AGENT_STUDIO_GUIDE.md) → ⑥ [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) → ⑦ [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md)。
 
 ---
 
@@ -11,10 +11,10 @@
    - 本仓库根目录即 Antigravity 原生插件包（含 `plugin.json`）。根目录放 `AGENTS.md` 会被 `agy plugin validate --strict` 判为警告失败；放入 `rules/AGENTS.md` 则会作为全局常驻规则注入用户所有开发会话，破坏 `Tech` 模式 **0 Token 零打扰**承诺。开发规约统一写在 [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md)。
 2. **20 KB (`20,480 B`) 单文件硬门禁与当前水位分布**：
    - 全仓文件受 `.git/hooks/pre-commit`（拦截 `>=20480 B`、UTF-8 BOM、CRLF 与凭证前缀）与 `scripts/selftest.mjs` 双重校验，必须为 **无 BOM UTF-8 + 纯 LF (`\n`) + `< 20,480 B`**，且禁建 `.github/workflows/`（本机静默 PAT 无 `workflow` scope）。
-   - 当前最高水位（全部 `< 20,480 B`）：`sidecars/panel/radar_classifier.mjs` (`20,137 B`)、`scripts/selftest_radar.mjs` (`19,980 B`)、`scripts/selftest_dom_and_http.mjs` (`19,478 B`)、`sidecars/panel/app.js` (`19,476 B`)、`sidecars/panel/radar_engine.mjs` (`19,141 B`)、`sidecars/panel/main.mjs` (`19,092 B`)；后续若扩充 `radar_classifier.mjs` 或 `selftest_radar.mjs` 务必拆新模块/新测试文件。
+   - 当前最高水位（全部 `< 20,480 B`）：`sidecars/panel/main.mjs` (`20,212 B`)、`sidecars/panel/cdp_agent_bridge.mjs` (`20,123 B`)、`scripts/selftest_radar.mjs` (`19,980 B`)、`sidecars/panel/app.js` (`19,934 B`)、`scripts/selftest_dom_and_http.mjs` (`19,564 B`)（原超高的 `cdp_default_swap.mjs`、`radar_classifier.mjs`、`index.html` 已拆解降水位）；后续扩充前务必先拆新模块。
 3. **三目录拓扑与测试物理隔离**：
    - 改代码在工作区 `D:\AI\workspaces\gemini-rp-studio`；改完必须运行 `node ./scripts/sync_host.mjs` 原子镜像同步至宿主目录 `C:\Users\Administrator\.gemini\config\plugins\gemini-rp-studio`；
-   - 用户真实运行数据位于外部 `C:\Users\Administrator\.gemini\antigravity\plugin_data\gemini-rp-studio\`（`state.json`、`conv_states.json`、`sessions.json`、`lore.json`、`custom_agents.json`、`radar_secret.json`、`prompts/`）；**任何测试必须显式设置 `RP_STUDIO_DATA_DIR=<临时目录>`，严禁触碰正式 `PLUGIN_DATA`**。
+   - 用户真实运行数据位于外部 `C:\Users\Administrator\.gemini\antigravity\plugin_data\gemini-rp-studio\`（`state.json`、`conv_states.json`、`session_mounts.json`、`sessions.json`、`lore.json`、`custom_agents.json`、`radar_secret.json`、`prompts/`）；**任何测试必须显式设置 `RP_STUDIO_DATA_DIR=<临时目录>`，严禁触碰正式 `PLUGIN_DATA`**。
 4. **Sidecar 在线热重载规则**：
    - 前端静态资源每次请求实时读盘且 `Cache-Control: no-store`；
    - 修改后端 `sidecars/panel/*.mjs` 后，同步宿主并递增 `plugin.json` 的 `version` 字段，Antigravity 插件监视器会自动在新端口无感热重启 Sidecar 服务并重挂 `plugin://` 面板（严禁无过滤强杀 `node.exe`）。
@@ -32,16 +32,16 @@
 | `scripts/{state_io,prompt_lint,core_state}.mjs` | 跨进程 `PLUGIN_DATA` 对齐、PID 存活排他锁、14 词库模型感知拼装与语法校验 | `.lock` 含 `{pid, at}`；会话指纹 LRU **`200`** 条；`proseVariant` 支持 `auto`（`Neon` 走 `novel`，`Carbon/Argon` 走 `realism`）/ `realism` / `novel`；自定义词库上限 **`16 KB`** |
 | `scripts/session_scope.mjs` | 单会话独立状态隔离（默认 `session`）、`detectedModels` 记忆与空白页单次预置 | 会话 `delimiter` 严格隔离不回写全局；同步宿主级 `cdpCleanerEnabled` 与 `uiDecoratorEnabled`；空白页预置 TTL **`30min`** |
 | `scripts/lore_and_presets.mjs` | 会话级剧情设定便签（`<lore_state>`）与预设克隆 / JSON 导入导出 / 会话重置 | 单会话便签上限 **`4,000` 字符**（LRU **`200`** 条）；支持 `reanchor`（省流）/ `always` / `off`；导出严格剔除任何密钥 |
-| `scripts/ctl.mjs` | 终端/脚本统一 CLI 控制器（桌面端日常优先用右侧面板零延迟操控） | 支持 `agent <rp-pure\|rp-worldbook\|main\|自定义主代理名>`、`inventory`、`prose`、`toggle`、`lore`、`clone`、`reset`、`export`、`import`；严检 `--conv` 与 `spacer` 边界 |
-| `sidecars/panel/{http_security,main,cdp_agent_launcher}.mjs` | `sidecar_sdk` 右侧面板 HTTP/API 服务、防跨站/413 校验、快捷方式排队与 CDP 无刷新主代理导航器 | `parseBody` 字节/对象限制 `<= 128 KB`（抛 `413`）；`POST /api/radar/key` 严检字符串防误删 Key；复用 `getCachedLaunchableAgents` 避免轮询扫盘；`cdp_agent_launcher` 精准词边界匹配芯片与多窗口 `convId` 优先 |
-| `sidecars/panel/{dom_cleaner,dom_decorator,cdp_cleaner}.mjs` | 本地 CDP 流式跨 `SPAN` 实时 `@@` 隐身 v3 + 块级保换行富文本复制 + 零冲突纯文本卡片美化 v1 | `dom_cleaner` v3 仅修改 `TextNode.nodeValue`、复制保留 `\n\n` 且不拦截仅含 `<code>` 选区；`dom_decorator` v1 要求叙事时间/气温信号防 `Tech` 误伤；停用均自动 `disconnect()` 观察器；`syncNow` 支持尾随覆盖队列 |
+| `scripts/{session_mounts,ctl_mount,ctl}.mjs` | 多会话动态换核/MCP/技能挂载存储与终端/AI 自挂载 CLI（`mount list/status/kernel/add/remove/clear/hint/auto-continue`） | `session_mounts.json` 仅存 ID 与开关（零凭据）、LRU **`200`**、`pendingNewConv` TTL **`30min`**、`autoContinue` 原子核销且连续上限 **`2`** |
+| `sidecars/panel/{http_security,main,mount_api,cdp_agent_launcher}.mjs` | `sidecar_sdk` 右侧面板 HTTP/API 服务、防跨站/413 校验、`GET/POST /api/mounts` 与工坊页 CDP 导航器 | `parseBody` 上限 `<= 128 KB`（抛 `413`）；挂载 API 严格校验白名单且仅返回脱敏快照 |
+| `sidecars/panel/{dom_cleaner,dom_decorator,cdp_cleaner,cdp_agent_bridge,default_swap_profile,mount_compiler,cdp_default_swap_builder,cdp_default_swap,cdp_auto_continue,swap_ui}.mjs/.js` | 流式 `@@` 隐身 v3 + 卡片美化 v1 + 自定义主代理桥接器 + 官方默认主代理换芯/动态热换/MCP&技能热挂载引擎（`1.8.0-swap.1`）+ 自动续跑消费者 | MCP 热挂走 `customizationDiscoveryConfig` + `toolConfig.mcp` + `{ builtinName: 'mcp_servers' }`（禁在 `tools` 手写 `call_mcp_tool`）；含 `invoke_subagent` 的内核始终附带 `discoveryConfig.agents` |
 | `sidecars/panel/radar_log_scanner.mjs` | 第一层雷达：`language_server.log` 与 CLI 日志 `StringDecoder` 流式尾扫 | `nextRemainder <= 64 KB`、`bigint` 精确 `ino`、清理失效游标与 `pendingThreadModels` TTL、2s 合并同 monitor `llm_eval`+`runner_finished` 保留 `reason` |
 | `sidecars/panel/radar_secret.mjs` | 可选免费 AI Studio Key `0600` 原子隔离存储与 `:countTokens` | 可打印 ASCII 正则校验、并发单飞合并、真 LRU `128` 条、失败短 TTL 负缓存（4xx 60s / 超时 30s）、外网 `1.5s` 超时无缝回退 |
-| `sidecars/panel/{radar_classifier,radar_probe,radar_engine}.mjs` | 第二层雷达：步进差分、浏览器探针沙箱、真实模型捕获、按会话单飞与自动对冲调度器 | 仅 `api_live`/`api_cached` 启用精确模式；残差 `>1400t` 归 `context_spike_exempt`；长 `combinedAddedText` 抑噪防 `<lore_state>` 自激；修复多模态 `[]` 短路与流式步越界；支持 `force` 强扫与 `markMitigated` |
-| `sidecars/panel/{index.html,styles.css,app.js,radar_ui.js,workbench_ui.js}` | 四档 `@container` 自适应四标签工作台（含防连点、草稿脏保护与浅色高对比度令牌） | 含 `loreDirty` 防 4s 轮询清草稿、`applySeq` 防快慢乱序覆盖、失败回滚控件、`--danger-color`/`--sonar-color` `light-dark()` 令牌及 14 词库在线微调 |
+| `sidecars/panel/{radar_helpers,radar_classifier,radar_probe,radar_engine}.mjs` | 第二层雷达：步进差分、辅助函数、浏览器探针沙箱（含 `task_notification`/`agentMessage` 识别）与自动对冲调度器 | 豁免后台系统通知 (`isSystemNotice`) 与中途换核 `sysChars` 跳变 (`>=180 chars`)；仅 `api_live`/`api_cached` 精确模式 |
+| `sidecars/panel/{index.html,styles.css,app.js,radar_ui.js,workbench_ui.js}` | 四档 `@container` 自适应四标签工作台（已移除旧 `#pureLauncherBox`，`#kernelMountBox` 独立置于首屏「工作流模式」正下方） | 含 `loreDirty` 防轮询清草稿、`applySeq` 防乱序、`light-dark()` 令牌及 14 词库在线微调 |
 | `scripts/{context_catalog,context_inventory,agent_context_attach,agent_markdown,agent_factory}.mjs` | 初始上下文脱敏盘点、路径白名单安全校验、Windows `~/` + 可逆托管内联与 `~/.gemini/config/agents/*.md` 工厂 | `rules`/`skills`/`hooks` 严守 `inventory` 白名单与防符号链接读盘；`yamlScalar` 严格引号防破坏/篡改凭据；磁盘托管标记权威防覆盖外部代理；`excludeDefaultComponents: true` 下 `skills` 存 `# rp-studio-skills` 注释消宿主日志噪音 |
-| `sidecars/panel/{agent_api,agent_inventory_ui,agent_form_ui,agent_studio_ui,agent_studio.css}` | 第 4 标签页「主代理工坊 + 初始上下文全景」、动态顶栏启动胶囊与 REST 接口 | 暴露 `getCachedLaunchableAgents`（1.5s TTL）；未知 `action` 返 `400`；删代理固定 `selectedId` + 二次确认；补 `/` 菜单 `inheritCustomizations` 说明提示 |
-| `scripts/{selftest,selftest_dom_and_http,selftest_radar,selftest_agents,selftest_v160,selftest_v161,sync_host}.mjs` | 零依赖 `38/38` 正反向自检套件与 `72` 文件差异原子镜像同步器（严格末写 `hooks.json`/`plugin.json`） | 强制使用临时隔离目录，含 `v1.6.0` 安全审计回归、`v1.6.1` 真机轨迹与同步顺序回归、`agy plugin validate --strict` 校验与宿主违禁残留清理 |
+| `sidecars/panel/{agent_api,agent_inventory_ui,agent_form_ui,agent_studio_ui,agent_studio.css}` | 第 4 标签页「主代理工坊 + 初始上下文全景」、热挂载芯片样式与 REST 接口 | 暴露 `getCachedLaunchableAgents`（1.5s TTL）；未知 `action` 返 `400`；删代理固定 `selectedId` + 二次确认 |
+| `scripts/{selftest,selftest_dom_and_http,selftest_radar,selftest_agents,selftest_v160,selftest_v161,selftest_agent_bridge,selftest_default_swap,selftest_v180,sync_host}.mjs` | 零依赖 **`57/57`** 正反向自检套件与 **`87`** 文件差异原子镜像同步器（严格末写 `hooks.json`/`plugin.json`） | 强制使用临时隔离目录，含 `v1.6.0`–`v1.8.1` 全套回归、`agy plugin validate --strict` 校验与宿主违禁残留清理 |
 
 ---
 
@@ -61,7 +61,10 @@
 | `v1.5.3` | 中文化 `agents/rp-pure.md`、`agents/rp-worldbook.md` 描述及 `plugin.json` 摘要，并同步升级 GitHub 主页 `README.md` 全量功能介绍 |
 | `v1.5.4` | 移除低效且占常驻 `<skills>` 上下文的 `skills/rp` 与 `skills/spacer` 斜杠技能及 `plugin.json` `suggestedPrompts`（桌面端统一用右侧面板 0 延迟 0 Token 操控，保留 `scripts/ctl.mjs` 终端备用），同步清理 `agents/rp-worldbook.md` 引用并在 `selftest.mjs` 与 `sync_host.mjs` 加固无 `skills/` 断言与目录清理 |
 | `v1.6.0` | 3 路 Gemini 全仓安全与工程审计闭环清零：修复 P0 工坊路径白名单与凭据全脱敏、全部 16 项 P1 与 18 项 P2，拆出 `agent_markdown.mjs` / `radar_probe.mjs` / `agent_form_ui.js` 并新增 `selftest_v160.mjs`（`32/32` 全绿） |
-| `v1.6.1` (当前) | 真机轨迹实证 + 3 路 Gemini Carbon 全仓复检修复：处理宿主历史 `generatorMetadata` 裁剪 `systemPrompt`/`tools`（`sessionTrackers` 跨轮记忆真实基线）、`prev.stepIndices` 跨轮工具步豁免、`prev.outputTokens` 思考结转计费与跨模型切换豁免；`sync_host.mjs` 严格最后落盘 `hooks.json`/`plugin.json` 消除热重载竞态；补齐 `/api/cdp-sync` 强制绕过负缓存、`/api/radar/mitigate` 严绑会话、`/api/agents` `413` 透传、`ctl.mjs` 环境变量清洗与前端防乱序 Toast；新增 `selftest_v161.mjs` 实现 **`38/38`** 自检全绿 |
+| `v1.6.1` | 真机轨迹实证 + 3 路 Gemini Carbon 全仓复检修复：处理宿主历史 `generatorMetadata` 裁剪 `systemPrompt`/`tools`（`sessionTrackers` 跨轮记忆真实基线）、`prev.stepIndices` 跨轮工具步豁免、`prev.outputTokens` 思考结转计费与跨模型切换豁免；`sync_host.mjs` 严格最后落盘 `hooks.json`/`plugin.json` 消除热重载竞态；补齐 `/api/cdp-sync` 强制绕过负缓存、`/api/radar/mitigate` 严绑会话、`/api/agents` `413` 透传、`ctl.mjs` 环境变量清洗与前端防乱序 Toast；新增 `selftest_v161.mjs` 实现 `38/38` 自检全绿 |
+| `v1.6.3` | 新增 CDP 双通道自定义主代理补齐桥接器 `sidecars/panel/cdp_agent_bridge.mjs`（WebSocket `/connect-websocket` + Fetch 双通道）与宿主级开关 `customAgentBridgeEnabled`，为自定义 Markdown 主代理补齐内置 `/compact` 与按 `invoke_subagent` 门控的内置子代理（`44/44` 自检全绿） |
+| `v1.7.1` | 官方默认主代理「原壳换芯」通用双分支引擎（`default_swap_profile.mjs`、`cdp_default_swap.mjs`、`swap_ui.js`）+ 面板自由选芯下拉框 `defaultAgentSwapTarget`（**`51/51`** 全绿） |
+| `v1.8.1` (当前) | 根治 Radar `#74` 后台系统通知/换核 `sysChars` 误报（`radar_helpers.mjs`）；实装多会话中途热换核、MCP/技能实时热挂载、`ctl.mjs mount` AI 自挂载与可选自动续跑队列（`session_mounts.mjs`、`mount_compiler.mjs`、`mount_api.mjs`、`cdp_default_swap_builder.mjs`、`cdp_default_swap.mjs` `1.8.0-swap.1`、`cdp_auto_continue.mjs`、`ctl_mount.mjs`）；修复 `declarativeMixinConfig` 下始终附带 `discoveryConfig.agents` 根治 ORC 内置子代理被拒；移除旧 `#pureLauncherBox` 并将 `#kernelMountBox` 上移至首屏「工作流模式」正下方；**`57/57`** 自检全绿 |
 
 ---
 
