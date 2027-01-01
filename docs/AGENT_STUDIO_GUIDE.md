@@ -28,6 +28,9 @@
 2. **`GetSlashCommands` 与前端 `/` 下拉补全菜单实测结论**：
    - 宿主 `GetAgentScripts` 将自定义主代理 frontmatter 中的 `skills:` 条目统一编译为 `agentRelative`，但 `2.43.1` 的 `GetSlashCommands` RPC 漏传了 `AgentBasePath`，导致在 `inheritCustomizations: false` 时 `skills:` 全部在 `discovery.go:1159` 报 `AgentBasePath is not set` 而无法注册进前端 `/` 下拉菜单（仅影响前端补全展示，模型侧仍可通过托管内联块正常识别）。
    - **推荐配置**：若希望自定义主代理在输入框打 `/` 时弹出用户自定义技能，请开启 **`inheritCustomizations: true`** 并保持 **`excludeDefaultComponents: true`** + **`inheritMcp: false`**——实测 `/` 菜单立即恢复全部用户自定义技能，同时仍 100% 剔除官方 14 个内置长技能、默认 ~6,200t 系统块与全部 MCP；且 `excludeDefaultComponents: true` 下工坊会将 `skills` 存为 `# rp-studio-skills:` 注释以消除宿主 `AgentBasePath` 报错噪音。
+3. **无全局默认主代理与手机端（Remote Control 网页 / 官方原生 App）边界**：
+   - Antigravity 的 `config.json` **不支持**将自定义主代理设为全局默认；所有空白新对话默认均走官方主代理。
+   - **手机浏览器 Remote Control** 与 **官方原生 Antigravity Mobile App（Android 14+ / iOS 26+）** 均无新建对话切换自定义主代理入口，且均不支持渲染桌面 Sidecar 面板；但因主代理在会话发首条消息时永久绑定，在电脑端用 `RP Studio` 点选自定义主代理（如 `233`）发一句开场后，手机浏览器或官方 App 连 Remote Control 即可无缝续聊并全程保持该主代理配置（详见 [`CROSS_SURFACE_AND_OPS_HANDOFF.md`](CROSS_SURFACE_AND_OPS_HANDOFF.md)）。
 
 ---
 

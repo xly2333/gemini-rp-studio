@@ -12,7 +12,7 @@
 
 ### D2｜双模分词校准：默认纯本地 + 可选免费 AI Studio Key `:countTokens`（对应 Q2 = B）
 - **结论**：
-  1. 默认零配置运行（不发任何外网请求），利用云端账单原生给出的精确 `responseOutputTokens`（0 误差）+ 本地中英分治估算 + 同会话正常轮信封常数平滑自校准；当未配置 Key 且单轮用户裸输入 `> 300` 字时，抑制纯残差单独触发 `+55` 自动改档（仅当同时命中回复无实体/非伴侣拒绝特征词时触发），彻底消除长文估算偏差导致的假 `+55` 误触。
+  1. 默认零配置运行（不发任何外网请求），利用云端账单原生给出的精确 `prev.outputTokens`（`v1.6.1` 实测已校准为含思考结转计费，见下方 D7）+ 本地中英分治估算 + 同会话正常轮信封常数平滑自校准；当未配置 Key 且单轮用户裸输入 `> 300` 字时，抑制纯残差单独触发 `+55` 自动改档（仅当同时命中回复无实体/非伴侣拒绝特征词时触发），彻底消除长文估算偏差导致的假 `+55` 误触。
   2. 在面板雷达卡片提供折叠的 `[可选校准 Key]` 抽屉：密钥校验为可打印 ASCII 并以 `0600` 权限独立存储于 `PLUGIN_DATA/radar_secret.json`（不进 `state.json`、不入 Git，前端仅接收 `{ configured, maskedHint }` 脱敏状态）；配置后通过 `x-goog-api-key` 请求头调用官方免费 `gemini-2.5-flash:countTokens`（`1.5s` 超时回退本地估算，含并发单飞合并、真 LRU 缓存与失败短 TTL 负缓存，且仅 `api_live`/`api_cached` 触发精确模式，确保失败回退绝不绕过长文抑噪）。
 - **理由**：兼顾开箱即用的隐私零外发特性与开启自动对冲（D4）后的游标卡尺级 `+55` 检出精度。
 
@@ -34,3 +34,10 @@
 - **结论**：
   1. 因 `language_server.log` 的 `LLM Monitor` 行不含 `conversationId`，只有时间戳严格落在当前活跃会话最后一步 `[startedAt - 1s, completedAt + 3s]` 执行时间窗内的 `Triggered: true` 事件才归属为当前轮风控并允许触发自动对冲；时间窗外的触发仅计入 `backgroundMonitorCount` 作后台隔离提示（注：极端双窗严格同一秒并发重叠时仍存在时间窗边界，因此时间窗门控配单步去重与 `Tech` 豁免构成纵深防护）。
   2. 因宿主 `sidecar_sdk` 无自动删除上一条聊天气泡的 API，当雷达检出风控或断尾时，在面板顶部强制高亮置顶「请先手动删除/撤回报错或软道歉楼层再继续发送」横幅，并在下一轮 `PreInvocation` 的 `user_markdown` 徽章展示 `🛡️` 自动介入摘要；一旦检测到用户删楼回退（$\Delta P < 0$、`curr.lastStepIdx < prevSessionRadar.lastStepIdx`、退回首轮或空会话）或下一轮恢复正常 `+0`，置顶横幅立即消退并裁剪已删楼层的历史胶囊与去重键。
+
+### D7｜Antigravity `2.43.1` 真机轨迹契约校准（`v1.6.1` · 2027-01-01 修订）
+- **结论**：经 5 组本机真实对话轨迹重放（`be52cfa6` 与 `e84e1030`），确认并固化 4 项宿主真机契约：
+  1. **思考 Token 结转计费**：`Gemini Carbon` 与 `Gemini Neon` 在宿主多轮历史中回传上轮思考摘要/签名以维持 KV 缓存，下轮云端账单增量包含完整 `prev.outputTokens`（`thinkingOutputTokens + responseOutputTokens`），差分基线由仅扣 `responseOutputTokens` 修订为扣 `prev.outputTokens`；
+  2. **历史 `generatorMetadata` 裁剪记忆**：宿主仅在最新 1 条 `generatorMetadata` 保留 `systemPrompt`/`tools`，更早历史均裁剪为 `0`；`radar_engine.mjs` 必须在 `sessionTrackers` 跨轮记忆真实基线，禁止拿宿主裁剪 `0` 做差分或判工具变更；
+  3. **跨轮工具步边界豁免**：工具步骤落在 `prev.stepIndices` 内而返回值在下一轮 `curr` 计费，需将 `prev.stepIndices` 与 `(prev.lastStepIdx, curr.lastStepIdx]` 一并纳入工具豁免扫描；
+  4. **跨模型切换豁免**：`prev.model !== curr.model` 时跳过纯文本残差差分，同时保留 Sonar、拒绝词、流式断尾与思考配额告警。

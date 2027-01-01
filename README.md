@@ -60,7 +60,7 @@
 
 ---
 
-## 目录结构（`72` 仓文件 / 全部 `< 20 KB`）
+## 目录结构（`73` 仓文件 / 全部 `< 20 KB`）
 
 ```text
 gemini-rp-studio/
@@ -69,6 +69,7 @@ gemini-rp-studio/
 ├── HANDOFF.md                               # 版本交接、踩坑台账与运维手册
 ├── docs/
 │   ├── ENGINEERING_RULES.md                 # 开发规范与防回归拦截表
+│   ├── CROSS_SURFACE_AND_OPS_HANDOFF.md     # 手机端/官方 App 边界、托管代理基线与 AI 接手运维手册
 │   ├── AGENT_STUDIO_GUIDE.md                # 主代理与初始上下文工坊架构与宿主实测指南
 │   ├── HOST_CONTRACTS_AND_ARCHITECTURE.md   # Antigravity 2.43.1 宿主底层契约参考
 │   ├── RADAR_AND_HOOKS_REFERENCE.md         # 6 大钩子全表与双层风控雷达数学模型
@@ -132,6 +133,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemin
 3. **OOC 与报错回滚**：发送 `(OOC: ...)` 随时暂停剧情和导演讨论走向；若雷达报警或触发外审断尾，**先删除报错楼层**再调整档位重试。
 4. **定制专属开发/研究主代理**：切到面板第 4 标签页 **「主代理工坊」**，按需裁剪默认系统块、工具、MCP、规则与技能，一键生成并顶栏直达。
 5. **一键回切开发**：点 **`↩ 默认主代理`** 立即恢复带全局规则与完整工具链的标准开发主智能体（`Tech` 0 注入）。
+6. **手机端 Remote Control / 官方 App 跨端续聊**：手机浏览器与官方原生 Antigravity App 均不渲染桌面 Sidecar 面板，新建对话默认走官方主代理；如需手机端使用自定义主代理（如 `233` 或 `rp-pure`），先在电脑端点击顶部胶囊发一句开场白绑定会话，再从手机端续聊即可全程保持该主代理配置。
 
 ---
 
@@ -173,12 +175,13 @@ agy plugin validate --strict .
 
 > 注意：原生插件根目录**严禁**放 `AGENTS.md` / `GEMINI.md` / `rules/`，工程红线统一置于 `docs/ENGINEERING_RULES.md`。
 
-1. [`HANDOFF.md`](HANDOFF.md) — 零上下文接手 4 条铁律、`<20 KB` 文件水位、全模块职责总表与验收闭环命令。
+1. [`HANDOFF.md`](HANDOFF.md) — 零上下文接手 5 条铁律、`<20 KB` 文件水位、全模块职责总表与验收闭环命令。
 2. [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) — 开发红线、三目录隔离拓扑与 `38/38` 防回归门禁清单。
-3. [`docs/AGENT_STUDIO_GUIDE.md`](docs/AGENT_STUDIO_GUIDE.md) — 主代理与初始上下文工坊架构、脱敏边界与 Windows `~/` 可逆装配机制。
-4. [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) — Antigravity `v2.43.1` 宿主底层契约与 CDP 探活规范。
-5. [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md) — 6 大生命周期钩子全表与双层风控雷达数学模型。
-6. [`docs/RESEARCH_GEMINI4_AND_COMMUNITY.md`](docs/RESEARCH_GEMINI4_AND_COMMUNITY.md) & [`docs/decisions-injection-radar.md`](docs/decisions-injection-radar.md) — Gemini 4 三道防线调研与 `/grill` 架构决策记录。
+3. [`docs/CROSS_SURFACE_AND_OPS_HANDOFF.md`](docs/CROSS_SURFACE_AND_OPS_HANDOFF.md) — 桌面/手机浏览器/官方 App 跨端实测边界、托管代理 `233` 基线、底层三道防线取舍与派活运维手册。
+4. [`docs/AGENT_STUDIO_GUIDE.md`](docs/AGENT_STUDIO_GUIDE.md) — 主代理与初始上下文工坊架构、脱敏边界与 Windows `~/` 可逆装配机制。
+5. [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) — Antigravity `v2.43.1` 宿主底层契约与 CDP 探活规范。
+6. [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md) — 6 大生命周期钩子全表与双层风控雷达数学模型。
+7. [`docs/RESEARCH_GEMINI4_AND_COMMUNITY.md`](docs/RESEARCH_GEMINI4_AND_COMMUNITY.md) & [`docs/decisions-injection-radar.md`](docs/decisions-injection-radar.md) — Gemini 4 三道防线调研与 `/grill` 架构决策记录（含 `v1.6.1` D7 真机校准修订）。
 
 ---
 

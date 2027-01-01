@@ -1,7 +1,7 @@
 # Gemini RP Studio 交接与零上下文 AI 接手台账 (`HANDOFF.md`)
 
-> **最后更新**：2027-01-01 · **版本**：`v1.6.1`（`72` 仓文件 / 同步 `71` 宿主文件；真机轨迹实证闭环 + 3 路 Gemini Carbon 全仓复检加固：根治 Antigravity `2.43.1` 宿主 4 项真机契约差异——① 历史 `generatorMetadata` 裁剪 `systemPrompt`/`tools` 致盲差分、② 上轮 `prev.stepIndices` 工具步跨轮漏判、③ `prev.outputTokens` 含思考 Token 结转计费导致高思考纯对话误报 `+419/+701`、④ 跨模型切换豁免；修复 `sync_host.mjs` 先写 `plugin.json` 重载竞态与 7 项 P1/P2 边角加固，新增 `selftest_v161.mjs` 合计 **`38/38`** 全量自检全绿）。
-> **接手首读顺序**：① 本文件 `HANDOFF.md` → ② [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) → ③ [`docs/AGENT_STUDIO_GUIDE.md`](docs/AGENT_STUDIO_GUIDE.md) → ④ [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) → ⑤ [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md)。
+> **最后更新**：2027-01-01 · **版本**：`v1.6.1`（`73` 仓文件 / 同步 `72` 宿主文件；真机轨迹实证闭环 + 3 路 Gemini Carbon 全仓复检加固 + 跨端/托管主代理全量接手知识归档：根治 Antigravity `2.43.1` 宿主 4 项真机契约差异——① 历史 `generatorMetadata` 裁剪 `systemPrompt`/`tools` 致盲差分、② 上轮 `prev.stepIndices` 工具步跨轮漏判、③ `prev.outputTokens` 含思考 Token 结转计费导致高思考纯对话误报 `+419/+701`、④ 跨模型切换豁免；修复 `sync_host.mjs` 先写 `plugin.json` 重载竞态与 7 项 P1/P2 边角加固，新增 `selftest_v161.mjs` 合计 **`38/38`** 全量自检全绿）。
+> **接手首读顺序**：① 本文件 `HANDOFF.md` → ② [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) → ③ [`docs/CROSS_SURFACE_AND_OPS_HANDOFF.md`](docs/CROSS_SURFACE_AND_OPS_HANDOFF.md) → ④ [`docs/AGENT_STUDIO_GUIDE.md`](docs/AGENT_STUDIO_GUIDE.md) → ⑤ [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) → ⑥ [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md)。
 
 ---
 
@@ -18,6 +18,8 @@
 4. **Sidecar 在线热重载规则**：
    - 前端静态资源每次请求实时读盘且 `Cache-Control: no-store`；
    - 修改后端 `sidecars/panel/*.mjs` 后，同步宿主并递增 `plugin.json` 的 `version` 字段，Antigravity 插件监视器会自动在新端口无感热重启 Sidecar 服务并重挂 `plugin://` 面板（严禁无过滤强杀 `node.exe`）。
+5. **跨端边界、本机托管代理 `233` 与外部派活约定**：
+   - 宿主无全局默认主代理设置，手机浏览器（Remote Control）与官方原生 Mobile App 均无主代理切换入口且不渲染桌面 Sidecar 面板，须电脑端先发首句绑定后手机续聊；本机用户主力精简代理位于 `~/.gemini/config/agents/233.md`（不入仓，采用 `excludeDefaultComponents: true` + `inheritCustomizations: true` + `inheritMcp: false`）；后续大范围审查/实现按用户偏好优先派给 **`gemini c h`**（详规、高水位拆解路线与脱敏打包技巧均归档于 [`docs/CROSS_SURFACE_AND_OPS_HANDOFF.md`](docs/CROSS_SURFACE_AND_OPS_HANDOFF.md)）。
 
 ---
 
@@ -39,7 +41,7 @@
 | `sidecars/panel/{index.html,styles.css,app.js,radar_ui.js,workbench_ui.js}` | 四档 `@container` 自适应四标签工作台（含防连点、草稿脏保护与浅色高对比度令牌） | 含 `loreDirty` 防 4s 轮询清草稿、`applySeq` 防快慢乱序覆盖、失败回滚控件、`--danger-color`/`--sonar-color` `light-dark()` 令牌及 14 词库在线微调 |
 | `scripts/{context_catalog,context_inventory,agent_context_attach,agent_markdown,agent_factory}.mjs` | 初始上下文脱敏盘点、路径白名单安全校验、Windows `~/` + 可逆托管内联与 `~/.gemini/config/agents/*.md` 工厂 | `rules`/`skills`/`hooks` 严守 `inventory` 白名单与防符号链接读盘；`yamlScalar` 严格引号防破坏/篡改凭据；磁盘托管标记权威防覆盖外部代理；`excludeDefaultComponents: true` 下 `skills` 存 `# rp-studio-skills` 注释消宿主日志噪音 |
 | `sidecars/panel/{agent_api,agent_inventory_ui,agent_form_ui,agent_studio_ui,agent_studio.css}` | 第 4 标签页「主代理工坊 + 初始上下文全景」、动态顶栏启动胶囊与 REST 接口 | 暴露 `getCachedLaunchableAgents`（1.5s TTL）；未知 `action` 返 `400`；删代理固定 `selectedId` + 二次确认；补 `/` 菜单 `inheritCustomizations` 说明提示 |
-| `scripts/{selftest,selftest_dom_and_http,selftest_radar,selftest_agents,selftest_v160,selftest_v161,sync_host}.mjs` | 零依赖 `38/38` 正反向自检套件与 `71` 文件差异原子镜像同步器（严格末写 `hooks.json`/`plugin.json`） | 强制使用临时隔离目录，含 `v1.6.0` 安全审计回归、`v1.6.1` 真机轨迹与同步顺序回归、`agy plugin validate --strict` 校验与宿主违禁残留清理 |
+| `scripts/{selftest,selftest_dom_and_http,selftest_radar,selftest_agents,selftest_v160,selftest_v161,sync_host}.mjs` | 零依赖 `38/38` 正反向自检套件与 `72` 文件差异原子镜像同步器（严格末写 `hooks.json`/`plugin.json`） | 强制使用临时隔离目录，含 `v1.6.0` 安全审计回归、`v1.6.1` 真机轨迹与同步顺序回归、`agy plugin validate --strict` 校验与宿主违禁残留清理 |
 
 ---
 

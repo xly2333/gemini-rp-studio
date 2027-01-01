@@ -55,6 +55,7 @@ agy plugin validate --strict "C:\Users\Administrator\.gemini\config\plugins\gemi
 ## 5. 深度文档路标
 
 - 版本交接与运维手册：[`../HANDOFF.md`](../HANDOFF.md)
+- 跨端实测边界、托管代理基线与零上下文接手运维手册：[`CROSS_SURFACE_AND_OPS_HANDOFF.md`](CROSS_SURFACE_AND_OPS_HANDOFF.md)
 - 主代理与初始上下文工坊指南：[`AGENT_STUDIO_GUIDE.md`](AGENT_STUDIO_GUIDE.md)
 - 宿主底层契约与架构细节：[`HOST_CONTRACTS_AND_ARCHITECTURE.md`](HOST_CONTRACTS_AND_ARCHITECTURE.md)
 - 6 大钩子全表与风控雷达数学模型：[`RADAR_AND_HOOKS_REFERENCE.md`](RADAR_AND_HOOKS_REFERENCE.md)
