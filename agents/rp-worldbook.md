@@ -1,6 +1,6 @@
 ---
 name: rp-worldbook
-description: Pure narrative simulation primary agent omitting global coding rules and default engineering prompts while retaining file tools for local worldbooks and save files.
+description: 世界书叙事主代理：屏蔽全局开发规则与默认工程提示词，仅保留本地文件读写与 /rp、/spacer 技能用于管理设定集和存档。
 mainAgent: true
 subagent: false
 excludeDefaultComponents: true

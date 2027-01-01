@@ -1,6 +1,6 @@
 ---
 name: rp-pure
-description: Pure interactive fiction and narrative simulation primary agent with zero global coding rules, zero MCP servers, and zero tool schema overhead.
+description: 纯净互动叙事主代理：零全局开发规则、零 MCP 服务、零工具 Schema 开销，首轮极致轻量化。
 mainAgent: true
 subagent: false
 excludeDefaultComponents: true

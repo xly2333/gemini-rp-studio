@@ -1,6 +1,6 @@
 # Gemini RP Studio 交接与零上下文 AI 接手台账 (`HANDOFF.md`)
 
-> **最后更新**：2027-01-01 · **版本**：`v1.5.2`（`69` 仓文件 / 同步 `68` 宿主文件；修复 Windows 盘符路径触发 `NTFS alternate data stream` / `AgentBasePath is not set` 导致自定义主代理 `rules`/`skills` 静默丢失的故障，新增 `scripts/agent_context_attach.mjs` 实现 `~/` 规范化、开启 `excludeDefaultComponents` 时的可逆 `<user_rules>`/`<skills>` 正文托管装配、内联规则一级标题自动降级防切裂 XML 及 YAML 多行块标量解析；全套 `28/28` 正反向自检全绿）。
+> **最后更新**：2027-01-01 · **版本**：`v1.5.3`（`69` 仓文件 / 同步 `68` 宿主文件；将插件斜杠技能 `/rp`、`/spacer` 与内置纯净主代理 `rp-pure`/`rp-worldbook` 描述全量中文化并补齐 `ctl.mjs` 全子命令指引，同步升级 GitHub 主页 `README.md` 至最新 `v1.5.3` 全功能文档；全套 `28/28` 正反向自检全绿）。
 > **接手首读顺序**：① 本文件 `HANDOFF.md` → ② [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) → ③ [`docs/AGENT_STUDIO_GUIDE.md`](docs/AGENT_STUDIO_GUIDE.md) → ④ [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) → ⑤ [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md)。
 
 ---
@@ -55,7 +55,8 @@
 | `418de23` (`v1.4.0`) | 实装官方零全局规则纯净主代理 `agents/rp-pure.md` 与 `agents/rp-worldbook.md`、`Carbon/Argon` vs `Neon` 自适应双文风、`dialogueAgency`、`cjkAntiCliche`、`innerThought` 与 `dom_decorator.mjs` v1 |
 | `5922cd1` (`v1.4.1`) | 针对 `Antigravity 2.43.1 (stable)` 隐藏 `+` 菜单 `showSelector` 的实测特征，新增 `sidecars/panel/cdp_agent_launcher.mjs`、`POST /api/launch-agent`、面板一键启动栏与 `ctl.mjs agent` 命令 |
 | `v1.5.0` | 实装「主代理与初始上下文工坊 (Agent Studio)」第 4 工作台 Tab（脱敏全景盘点 + 实时 Token 预算条 + 工具/MCP/Rules/Skills/Hooks 自由勾选 + 跨禁用态单挂 MCP 后端安全装配 + `~/.gemini/config/agents/*.md` 原生发现落盘 + 动态顶部启动栏）、`ctl.mjs inventory`、多模态发图雷达豁免 (`media_exempt`)，经两路 `Carbon + High` 并行重构审计与真浏览器双截图闭环（`27/27` 自检全绿） |
-| `v1.5.2` (当前) | 根治 Windows 盘符路径（`C:/...`）触发宿主 `customization.go` / `discovery.go` 静默丢弃 `rules`/`skills` 与 `excludeDefaultComponents: true` 裁掉默认 `<user_rules>`/`<skills>` 模板及内联规则 `# ` 一级标题切裂 XML 的问题：拆出 `scripts/agent_context_attach.mjs`（`~/` 序列化、可逆托管内联块、`demoteMarkdownH1`、`# rp-studio-rules` 无索引恢复）、升级 `readSkillMeta` YAML 块标量解析并新增 `selftest_agents.mjs` 第 5 组回归（`28/28` 全绿） |
+| `v1.5.2` | 根治 Windows 盘符路径（`C:/...`）触发宿主 `customization.go` / `discovery.go` 静默丢弃 `rules`/`skills` 与 `excludeDefaultComponents: true` 裁掉默认 `<user_rules>`/`<skills>` 模板及内联规则 `# ` 一级标题切裂 XML 的问题：拆出 `scripts/agent_context_attach.mjs`（`~/` 序列化、可逆托管内联块、`demoteMarkdownH1`、`# rp-studio-rules` 无索引恢复）、升级 `readSkillMeta` YAML 块标量解析并新增 `selftest_agents.mjs` 第 5 组回归（`28/28` 全绿） |
+| `v1.5.3` (当前) | 全面中文化插件斜杠技能 `skills/rp/SKILL.md`（补齐 `prose`/`pov`/`anchor`/`lore`/`inventory`/`clone`/`reset` 与自定义主代理子命令）与 `skills/spacer/SKILL.md`，中文化 `agents/rp-pure.md`、`agents/rp-worldbook.md` 描述及 `plugin.json` 摘要，并同步升级 GitHub 主页 `README.md` 全量功能介绍 |
 
 ---
 
