@@ -11,7 +11,9 @@ import {
   assemblePromptPayload,
   getStatePaths,
   isValidDelimiter,
+  loadState,
   normalizeProfileInput,
+  sanitizeConvId,
 } from './core_state.mjs';
 import {
   VALID_LORE_MODES,
@@ -84,6 +86,16 @@ function parseBoolArg(raw, currentVal) {
   throw new Error(`Invalid toggle value "${raw}" (expected on|off)`);
 }
 
+function parseExplicitConvId(raw, flagName) {
+  const clean = sanitizeConvId(raw, '');
+  if (!clean || clean === 'default') {
+    throw new Error(
+      `Invalid conversation ID "${String(raw ?? '')}" for ${flagName} (expected 1-128 chars [A-Za-z0-9._:-], cannot be "default")`
+    );
+  }
+  return clean;
+}
+
 function extractCliOptions(rawArgs) {
   let asJson = false;
   let forceGlobal = false;
@@ -106,12 +118,13 @@ function extractCliOptions(rawArgs) {
         throw new Error('Flag --conv requires a conversation ID value');
       }
       explicitConv = true;
-      convId = String(val).trim();
+      convId = parseExplicitConvId(val, a);
       i += 1;
     } else if (a.startsWith('--conv=')) {
+      const rawVal = a.slice('--conv='.length);
+      if (!rawVal.trim()) throw new Error('Flag --conv= requires a non-empty conversation ID');
       explicitConv = true;
-      convId = a.slice('--conv='.length).trim();
-      if (!convId) throw new Error('Flag --conv= requires a non-empty conversation ID');
+      convId = parseExplicitConvId(rawVal, '--conv=');
     } else {
       positional.push(a);
     }
@@ -191,7 +204,7 @@ async function main() {
     const saveOpts = { forceGlobal };
 
     if (cmd === 'status') {
-      const state = loadEffectiveState(convId);
+      const state = forceGlobal ? loadState() : loadEffectiveState(convId);
       console.log(formatSummary(state, convId, forceGlobal, asJson));
       return;
     }
@@ -217,10 +230,11 @@ async function main() {
     }
 
     if (cmd === 'spacer') {
-      const level = Number(args[1]);
-      if (![0, 1, 2, 3].includes(level)) {
+      const rawLevel = String(args[1] ?? '').trim();
+      if (!/^[0-3]$/.test(rawLevel)) {
         throw new Error('Usage: node ./scripts/ctl.mjs spacer <0|1|2|3> [delimiter]');
       }
+      const level = Number(rawLevel);
       const patch = { spacerMode: level };
       if (args[2] !== undefined) {
         if (!isValidDelimiter(args[2])) {
@@ -242,22 +256,26 @@ async function main() {
           `Usage: node ./scripts/ctl.mjs toggle <${MODULE_KEYS.join('|')}|repoguard> [on|off]`
         );
       }
-      const current = loadEffectiveState(convId);
-      if (ROOT_BOOL_ALIASES[keyRaw]) {
-        const rootKey = ROOT_BOOL_ALIASES[keyRaw];
-        const nextVal = parseBoolArg(args[2], current[rootKey]);
-        const next = saveEffectiveState(convId, { [rootKey]: nextVal }, process.env, saveOpts);
-        console.log(formatSummary(next, convId, forceGlobal, asJson));
-        return;
-      }
-      const modKey = MODULE_ALIASES[keyRaw];
-      if (!modKey) {
+      const rootKey = ROOT_BOOL_ALIASES[keyRaw];
+      const modKey = rootKey ? null : MODULE_ALIASES[keyRaw];
+      if (!rootKey && !modKey) {
         throw new Error(`Unknown module "${args[1]}". Valid modules: ${MODULE_KEYS.join(', ')}`);
       }
-      const nextVal = parseBoolArg(args[2], current.modules[modKey]);
+      parseBoolArg(args[2], false);
       const next = saveEffectiveState(
         convId,
-        { modules: { [modKey]: nextVal } },
+        (curr) => {
+          if (rootKey) {
+            return { ...curr, [rootKey]: parseBoolArg(args[2], curr[rootKey]) };
+          }
+          return {
+            ...curr,
+            modules: {
+              ...curr.modules,
+              [modKey]: parseBoolArg(args[2], curr.modules[modKey]),
+            },
+          };
+        },
         process.env,
         saveOpts
       );

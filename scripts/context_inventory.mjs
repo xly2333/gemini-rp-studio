@@ -16,6 +16,7 @@ import {
   HOST_FIXED_OVERHEAD,
   TOOL_PRESETS,
   collectRawMcpCatalog,
+  normalizePathKey,
   readSkillMeta,
   resolveGeminiDir,
   resolveGlobalAgentsDir,
@@ -32,6 +33,7 @@ export {
   HOST_FIXED_OVERHEAD,
   TOOL_PRESETS,
   collectRawMcpCatalog,
+  normalizePathKey,
   resolveGeminiDir,
   resolveGlobalAgentsDir,
 };
@@ -52,16 +54,20 @@ export function collectContextInventory(env = process.env) {
   const rules = [];
   const globalAgentsMd = path.join(cfgDir, 'AGENTS.md');
   if (existsSync(globalAgentsMd)) {
-    const text = readFileSync(globalAgentsMd, 'utf8');
-    rules.push({
-      id: 'global:AGENTS.md',
-      label: '全局 AGENTS.md（本机 AI 全局规范）',
-      path: toPosixPath(globalAgentsMd),
-      source: 'global',
-      bytes: Buffer.byteLength(text, 'utf8'),
-      estTokens: estimateTokens(text),
-      activeByDefault: true,
-    });
+    try {
+      const text = readFileSync(globalAgentsMd, 'utf8');
+      rules.push({
+        id: 'global:AGENTS.md',
+        label: '全局 AGENTS.md（本机 AI 全局规范）',
+        path: toPosixPath(globalAgentsMd),
+        source: 'global',
+        bytes: Buffer.byteLength(text, 'utf8'),
+        estTokens: estimateTokens(text),
+        activeByDefault: true,
+      });
+    } catch {
+      // 降级容错：AGENTS.md 不可读时跳过，不中断全景盘点
+    }
   }
 
   // 3. Skills 盘点（全局 + 插件 + 官方内置只读摘要）
@@ -260,8 +266,8 @@ export function estimateAgentContextBudget(draft = {}, inventory = null) {
     mcpTokens += m.estimatedTokens;
   }
 
-  const ruleMap = new Map((inv.rules || []).map((r) => [r.path, r]));
-  const skillMap = new Map((inv.skills || []).map((sk) => [sk.path, sk]));
+  const ruleMap = new Map((inv.rules || []).map((r) => [normalizePathKey(r.path), r]));
+  const skillMap = new Map((inv.skills || []).map((sk) => [normalizePathKey(sk.path), sk]));
   let rulesTokens = 0;
   let skillsTokens = 0;
   if (draft.inheritCustomizations) {
@@ -274,13 +280,21 @@ export function estimateAgentContextBudget(draft = {}, inventory = null) {
         .reduce((s, x) => s + x.estTokens, 0) +
       Number(inv.builtinSkillCount || 0) * 75;
   }
-  for (const p of new Set(Array.isArray(draft.rules) ? draft.rules : [])) {
-    const item = ruleMap.get(p);
+  const seenRules = new Set();
+  for (const p of Array.isArray(draft.rules) ? draft.rules : []) {
+    const key = normalizePathKey(p);
+    if (!key || seenRules.has(key)) continue;
+    seenRules.add(key);
+    const item = ruleMap.get(key);
     if (draft.inheritCustomizations && item?.activeByDefault) continue;
     rulesTokens += item ? item.estTokens : 180;
   }
-  for (const p of new Set(Array.isArray(draft.skills) ? draft.skills : [])) {
-    const item = skillMap.get(p);
+  const seenSkills = new Set();
+  for (const p of Array.isArray(draft.skills) ? draft.skills : []) {
+    const key = normalizePathKey(p);
+    if (!key || seenSkills.has(key)) continue;
+    seenSkills.add(key);
+    const item = skillMap.get(key);
     if (draft.inheritCustomizations && item?.activeByDefault) continue;
     skillsTokens += item ? item.estTokens : 60;
   }

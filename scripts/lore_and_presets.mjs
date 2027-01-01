@@ -7,14 +7,18 @@
  */
 
 import { existsSync, readFileSync } from 'node:fs';
+import path from 'node:path';
 import {
+  BUILTIN_PROMPTS_DIR,
   PROMPT_FILES,
   clearSessionRecord,
   getStatePaths,
   listAllPrompts,
   normalizeState,
+  readJsonFileSafe,
   sanitizeConvId,
   saveCustomPrompt,
+  validatePromptSyntax,
   withFileLock,
   writeJsonAtomic,
 } from './core_state.mjs';
@@ -82,12 +86,18 @@ function trimLoreEntries(entries) {
 
 export function loadLoreStore(env = process.env) {
   const { loreFile } = getStatePaths(env);
-  try {
-    if (!existsSync(loreFile)) return normalizeLoreStore({});
-    return normalizeLoreStore(JSON.parse(readFileSync(loreFile, 'utf8')));
-  } catch {
-    return normalizeLoreStore({});
-  }
+  return normalizeLoreStore(readJsonFileSafe(loreFile, () => ({})));
+}
+
+export function clearPendingNewConvLore(env = process.env) {
+  const { loreFile } = getStatePaths(env);
+  return withFileLock(loreFile, () => {
+    const store = loadLoreStore(env);
+    if (!store.pendingNewConvLore) return false;
+    store.pendingNewConvLore = null;
+    writeJsonAtomic(loreFile, store);
+    return true;
+  });
 }
 
 export function getLoreEntry(convId = '', env = process.env, options = {}) {
@@ -217,24 +227,41 @@ export function importSessionPreset(convId = '', bundle = {}, env = process.env)
   if (!bundle.state || typeof bundle.state !== 'object') {
     throw new Error('预设缺少有效的 state 字段');
   }
+
+  const promptsToSave = [];
   if (bundle.customPrompts && typeof bundle.customPrompts === 'object') {
     for (const [filename, content] of Object.entries(bundle.customPrompts)) {
       if (!PROMPT_FILES.includes(filename)) continue;
-      saveCustomPrompt(filename, String(content ?? ''), env);
+      const text = String(content ?? '');
+      const builtinPath = path.join(BUILTIN_PROMPTS_DIR, filename);
+      const builtinClean = existsSync(builtinPath)
+        ? readFileSync(builtinPath, 'utf8').replace(/\r\n/g, '\n').trim()
+        : '';
+      const check = validatePromptSyntax(filename, text, builtinClean);
+      if (!check.valid) {
+        throw new Error(`预设词库 ${filename} 校验失败: ${check.errors.join('；')}`);
+      }
+      promptsToSave.push([filename, text]);
     }
   }
-  const nextState = saveEffectiveState(convId, normalizeState(bundle.state), env);
-  let nextLore = getLoreEntry(convId, env);
+
+  let lorePatch = null;
   if (bundle.lore && typeof bundle.lore === 'object') {
-    nextLore = saveLoreEntry(
-      convId,
-      {
-        text: bundle.lore.text ?? '',
-        injectMode: bundle.lore.injectMode ?? 'reanchor',
-      },
-      env
-    );
+    const cleanLoreText = String(bundle.lore.text ?? '').replace(/\r\n/g, '\n').trim();
+    if (cleanLoreText.length > MAX_LORE_CHARS) {
+      throw new Error(`设定便签超出上限 (${cleanLoreText.length} > ${MAX_LORE_CHARS} 字符)`);
+    }
+    lorePatch = {
+      text: cleanLoreText,
+      injectMode: bundle.lore.injectMode ?? 'reanchor',
+    };
   }
+
+  for (const [filename, text] of promptsToSave) {
+    saveCustomPrompt(filename, text, env);
+  }
+  const nextState = saveEffectiveState(convId, normalizeState(bundle.state), env);
+  const nextLore = lorePatch ? saveLoreEntry(convId, lorePatch, env) : getLoreEntry(convId, env);
   return { state: nextState, lore: nextLore };
 }
 
@@ -244,6 +271,8 @@ export function cloneSessionToNextNewChat(sourceConvId = '', env = process.env) 
   stagePresetForNextNewChat({ ...state, forceReanchorSeq: 0, lastMitigation: null }, env);
   if (lore.text) {
     saveLoreEntry('', { text: lore.text, injectMode: lore.injectMode }, env);
+  } else {
+    clearPendingNewConvLore(env);
   }
   return { state, lore };
 }

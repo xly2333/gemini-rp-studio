@@ -60,8 +60,10 @@ function createMiniDom({ isSelfPanel = false } = {}) {
       const next = val === null || val === undefined ? '' : String(val);
       if (this._nodeValue === next) return;
       this._nodeValue = next;
-      for (const obs of observers) {
-        if (obs.active) obs.cb([{ type: 'characterData', target: this }]);
+      if (isAttachedToDocEl(this)) {
+        for (const obs of observers) {
+          if (obs.active) obs.cb([{ type: 'characterData', target: this }]);
+        }
       }
     }
     setAttribute(k, v) {
@@ -95,8 +97,10 @@ function createMiniDom({ isSelfPanel = false } = {}) {
       child.parentElement = this.nodeType === 1 ? this : null;
       this.childNodes.push(child);
       if (child.nodeType === 1) this.children.push(child);
-      for (const obs of observers) {
-        if (obs.active) obs.cb([{ type: 'childList', target: this, addedNodes: [child] }]);
+      if (isAttachedToDocEl(this)) {
+        for (const obs of observers) {
+          if (obs.active) obs.cb([{ type: 'childList', target: this, addedNodes: [child] }]);
+        }
       }
       return child;
     }
@@ -146,6 +150,14 @@ function createMiniDom({ isSelfPanel = false } = {}) {
   }
 
   const docEl = new MiniNode(1, 'HTML');
+  function isAttachedToDocEl(node) {
+    let cur = node;
+    while (cur) {
+      if (cur === docEl) return true;
+      cur = cur.parentElement;
+    }
+    return false;
+  }
   if (isSelfPanel) docEl.dataset.rpStudioPanel = 'true';
   const head = docEl.appendChild(new MiniNode(1, 'HEAD'));
   const body = docEl.appendChild(new MiniNode(1, 'BODY'));

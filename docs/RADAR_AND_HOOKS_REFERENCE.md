@@ -42,10 +42,10 @@
    - 单文件硬上限为 **`24,000` 字节**（超出按行截断）；
    - 全局与工作区全部常驻规则共享 **`20,000` Token** 预算池（`defaultRulesBudget`，仅宿主内置 `builtin` 插件豁免），超额规则会自动从全文内联降级为“文件路径指针”让模型按需调工具读取。
    - **设计推论**：绝不能把高频切换的创作提示词或插件开发规范放进 `rules/`，否则日常写代码时始终占用 20k 规则预算池。
-2. **按需斜杠技能 `skills/<name>/SKILL.md`**：
-   - 采用渐进式披露（Progressive Disclosure），平时仅将极短的 YAML `name` 与 `description` 放入系统技能列表，仅当用户输入 `/rp`、`/spacer` 或意图命中时才加载正文，日常预算开销趋近于零。
+2. **按需斜杠技能 `skills/<name>/SKILL.md`（可选组件，本插件已移除以实现零常驻开销）**：
+   - 宿主对插件 `skills/` 采用渐进式披露（常驻注入 YAML `name` 与 `description`）；`gemini-rp-studio` 自 `v1.5.4` 起主动移除 `skills/` 目录（并由 `selftest.mjs` 拦截），所有桌面端控制统一经右侧原生 Sidecar 面板零延迟零 Token 执行，命令行保留 `scripts/ctl.mjs`。
 3. **切勿混淆 `google-antigravity-sdk` (Python) 与桌面端原生插件**：
-   - Python SDK 文档中的 `@hooks.pre_turn`、`TemplatedSystemInstructions`、`CustomSystemInstructions` 仅用于以 Python 代码独立自建 Agent 进程的场景，**无法**放入 `~/.gemini/config/plugins/` 被桌面客户端加载；桌面端原生插件必须使用 `plugin.json` + 根目录 `hooks.json` + `skills/` + `sidecars/`。
+   - Python SDK 文档中的 `@hooks.pre_turn`、`TemplatedSystemInstructions`、`CustomSystemInstructions` 仅用于以 Python 代码独立自建 Agent 进程的场景，**无法**放入 `~/.gemini/config/plugins/` 被桌面客户端加载；桌面端原生插件必须使用 `plugin.json` + 根目录 `hooks.json` + `agents/` / `sidecars/`（`skills/` 与 `rules/` 均按需可选）。
 
 ---
 
@@ -66,16 +66,16 @@ I1231 18:20:01.845900 14208 runner.go:74] Monitor agy_tool_safety FINISHED: trig
 - **扫描策略**：按文件字节偏移 `offset` 只读尾扫（冷启动最多读末尾 `256 KB`，文件截断/轮转 `size < offset` 时自动归零）。
 - **无会话 ID 的防串台时间窗门控**：因该日志行不含 `conversationId`，扫描器严格要求日志时间戳落在当前活跃会话最后一步的 **`[startedAt - 1000ms, completedAt + 3000ms]`** 执行时间窗内才归属为当前轮触发并允许联动自动对冲；时间窗外的触发归入 `backgroundMonitorCount` 隔离展示。
 
-### 3. 第二层：免抢反代的五重干扰剔除账单步进差分（`radar_engine.mjs`）
+### 3. 第二层：免抢反代的多重干扰剔除账单步进差分（`radar_classifier.mjs` + `radar_engine.mjs`）
 - **零冲突数据获取**：不接管 `SetCloudCodeURL`（避免与 `usage-monitor` 争抢反代）、不锁 SQLite；直接复用 CDP 已发现的活跃聊天主窗口（`/c/<uuid>`）发起同源只读 `GetCascadeTrajectoryGeneratorMetadata` + 尾部 `GetCascadeTrajectorySteps`，在浏览器端裁剪为 `< 3 KB` 的数字摘要回传。
 - **本机 2.43.1 两个关键实测发现**：
   1. `chatModel.retryInfos[-1].usage` 原生分离给出了云端官方分词的 `inputTokens`、`cacheReadTokens`、`thinkingOutputTokens` 与 **`responseOutputTokens`（上一轮进入历史上下文的精确可见回复 Token，0 估算误差！）**；
-  2. 宿主每轮会在用户输入外自动包裹 `<USER_REQUEST>` 与 `<ADDITIONAL_METADATA>` 当前时间信封，实测固定开销约为 **`34 Tokens`**（由会话正常轮在 `[24..46]` 区间指数平滑自校准）。
-- **五重干扰剔除与残差公式**：
-  1. $\Delta P = P_k - P_{k-1} < 0$ → 判定为用户**删楼回退**或上下文压缩，立即清除置顶报错回滚告警横幅并重置基线；
-  2. 两轮间夹杂工具调用步（`VIEW_FILE` / `RUN_COMMAND` 等）或 `userInput.items` 含斜杠技能/文件附件展开 → 自动标记为 `tool_or_skill_exempt` 跳过输入残差告警，彻底杜绝把 `/plan` 技能展开（+600t）或工具输出误报为 `+419/+701`；
-  3. 扣除相邻两步 `curr.systemPromptChars - prev.systemPromptChars` 的系统提示词动态伸缩差额 $\Delta T_{\text{sys}}$；
+  2. 宿主每轮会在用户输入外自动包裹 `<USER_REQUEST>` 与 `<ADDITIONAL_METADATA>` 当前时间信封，实测固定开销约为 **`34 Tokens`**（由会话正常轮在 `[20..48]` 区间指数平滑自校准）。
+- **多重干扰剔除与残差公式**：
+  1. $\Delta P = P_k - P_{k-1} < 0$ 或 `curr.lastStepIdx < prevSessionRadar.lastStepIdx` → 判定为用户**删楼回退**或上下文压缩，立即清除置顶报错回滚告警横幅并同步裁剪历史与去重键（仍优先透出同轮宿主 Sonar）；
+  2. 两轮间夹杂工具调用、`toolsCount` 变化、斜杠/文件展开或图片/多模态附件（`hasMedia`）→ 标记为 `tool_or_skill_exempt` / `media_exempt` 跳过纯文本残差告警，同时保留 Sonar、伴侣拒绝词、流式断尾与思考配额检测；
+  3. 扣除相邻两步 `curr.systemPromptChars - prev.systemPromptChars` 的系统提示词动态伸缩差额 $\Delta T_{\text{sys}}$，并对超出 `1400t` 的超大非越狱残差尖峰归为 `context_spike_exempt` 防误报；
   4. 纯对话轮残差计算：
      $$\text{Residual} = (P_k - P_{k-1}) - \bigl(R_{k-1}^{\text{exact}} + T_{\text{added}} + \Delta T_{\text{sys}} + C_{\text{envelope}}\bigr)$$
-     其中 $T_{\text{added}}$ 在配置了可选免费 AI Studio Key（`radar_secret.mjs`）时取官方 `:countTokens` 精确值（单步 LRU 缓存，每轮新消息最多请求 1 次），未配置时取本地中英分治估算（且单轮裸输入 `> 300` 字时自动抑制无拒绝特征词的纯残差 `+55` 自动改档，防长文估算波动误触）；
+     其中 $T_{\text{added}}$ 仅当 `:countTokens` 命中真实精确返回（`api_live` / `api_cached` 且为数值）时启用精确模式（带并发单飞合并、真 LRU 与失败短 TTL 负缓存）；本地估算模式将用户新输入与当轮系统注入合并计入 `combinedAddedText.length` 抑噪（`> 300` 字抑 `+55`，并为 `+419/+701` 按文本量设相对缓冲），杜绝长 `<lore_state>` 自激重锚循环；
   5. 叠加“次轮 `-419` 负向回落”解除识别、回复无实体伴侣拒绝词正则交叉验证，以及第三道流式扫描断尾 vs 思考挤占输出池（`thinkingOutputTokens / outputTokens >= 72%` 且总输出逼近上限）归因。

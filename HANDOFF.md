@@ -1,6 +1,6 @@
 # Gemini RP Studio 交接与零上下文 AI 接手台账 (`HANDOFF.md`)
 
-> **最后更新**：2027-01-01 · **版本**：`v1.5.4`（`67` 仓文件 / 同步 `66` 宿主文件；移除 `skills/rp` 与 `skills/spacer` 斜杠技能及 `plugin.json` `suggestedPrompts` 以彻底实现 `<skills>` 零常驻上下文占用——桌面端统一由右侧 Sidecar 面板零延迟零 Token 操控，保留 `scripts/ctl.mjs` 终端备用；`sync_host.mjs` 同步清理已移除顶层目录；全套 `28/28` 正反向自检与 `--strict` 全绿）。
+> **最后更新**：2027-01-01 · **版本**：`v1.6.0`（`71` 仓文件 / 同步 `70` 宿主文件；经 3 路 Gemini AI Studio Neon XHigh 全仓审计并一次性清零全部 1 项 P0、16 项 P1、18 项 P2 与高价值 P3 缺陷：补齐工坊 `rules`/`skills`/`hooks` 路径白名单与凭据脱敏、拆出 `agent_markdown.mjs` / `radar_probe.mjs` / `agent_form_ui.js` 并拆减 `HOST_CONTRACTS_AND_ARCHITECTURE.md` 消除 20 KB 爆仓预警、加固防 ABA 文件锁与瞬态读错防清表、修复两阶段代码仓防偷领/富文本跨段保换行复制/便签防轮询清草稿/HTTP 413 与防误删 Key/雷达 5 项真 Bug/Windows Node 24 ASAR 与快捷方式脚本，新增 `selftest_v160.mjs` 合计 **`32/32`** 全量正反向自检全绿）。
 > **接手首读顺序**：① 本文件 `HANDOFF.md` → ② [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) → ③ [`docs/AGENT_STUDIO_GUIDE.md`](docs/AGENT_STUDIO_GUIDE.md) → ④ [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) → ⑤ [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md)。
 
 ---
@@ -11,10 +11,10 @@
    - 本仓库根目录即 Antigravity 原生插件包（含 `plugin.json`）。根目录放 `AGENTS.md` 会被 `agy plugin validate --strict` 判为警告失败；放入 `rules/AGENTS.md` 则会作为全局常驻规则注入用户所有开发会话，破坏 `Tech` 模式 **0 Token 零打扰**承诺。开发规约统一写在 [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md)。
 2. **20 KB (`20,480 B`) 单文件硬门禁与当前水位分布**：
    - 全仓文件受 `.git/hooks/pre-commit`（拦截 `>=20480 B`、UTF-8 BOM、CRLF 与凭证前缀）与 `scripts/selftest.mjs` 双重校验，必须为 **无 BOM UTF-8 + 纯 LF (`\n`) + `< 20,480 B`**，且禁建 `.github/workflows/`（本机静默 PAT 无 `workflow` scope）。
-   - 当前最高水位：`scripts/selftest_radar.mjs` (`19,981 B`)、`sidecars/panel/index.html` (`~18.1 KB`)、`scripts/core_state.mjs` (`~16.2 KB`，已拆出 `state_io.mjs`、`prompt_lint.mjs`、`lore_and_presets.mjs`)、`sidecars/panel/app.js` (`~16.4 KB`，词库编辑与动态开关列表已拆入 `workbench_ui.js`)。新增功能请继续保持单职责独立子模块。
+   - 当前最高水位（全部 `< 20,000 B`）：`scripts/selftest_radar.mjs` (`19,981 B`)、`sidecars/panel/app.js` (`19,474 B`)、`scripts/selftest_dom_and_http.mjs` (`19,478 B`)、`sidecars/panel/index.html` (`18,817 B`)、`sidecars/panel/main.mjs` (`18,782 B`)；原超胖文件均已拆分瘦身（`agent_factory.mjs` `15.8 KB` + `agent_markdown.mjs` `12.7 KB`、`agent_studio_ui.js` `12.8 KB` + `agent_form_ui.js` `13.3 KB`、`radar_engine.mjs` `17.5 KB` + `radar_probe.mjs` `5.9 KB`、`HOST_CONTRACTS_AND_ARCHITECTURE.md` `17.8 KB`）。
 3. **三目录拓扑与测试物理隔离**：
    - 改代码在工作区 `D:\AI\workspaces\gemini-rp-studio`；改完必须运行 `node ./scripts/sync_host.mjs` 原子镜像同步至宿主目录 `C:\Users\Administrator\.gemini\config\plugins\gemini-rp-studio`；
-   - 用户真实运行数据位于外部 `C:\Users\Administrator\.gemini\antigravity\plugin_data\gemini-rp-studio\`（`state.json`、`conv_states.json`、`sessions.json`、`lore.json`、`radar_secret.json`、`prompts/`）；**任何测试必须显式设置 `RP_STUDIO_DATA_DIR=<临时目录>`，严禁触碰正式 `PLUGIN_DATA`**。
+   - 用户真实运行数据位于外部 `C:\Users\Administrator\.gemini\antigravity\plugin_data\gemini-rp-studio\`（`state.json`、`conv_states.json`、`sessions.json`、`lore.json`、`custom_agents.json`、`radar_secret.json`、`prompts/`）；**任何测试必须显式设置 `RP_STUDIO_DATA_DIR=<临时目录>`，严禁触碰正式 `PLUGIN_DATA`**。
 4. **Sidecar 在线热重载规则**：
    - 前端静态资源每次请求实时读盘且 `Cache-Control: no-store`；
    - 修改后端 `sidecars/panel/*.mjs` 后，同步宿主并递增 `plugin.json` 的 `version` 字段，Antigravity 插件监视器会自动在新端口无感热重启 Sidecar 服务并重挂 `plugin://` 面板（严禁无过滤强杀 `node.exe`）。
@@ -30,16 +30,16 @@
 | `scripts/{state_io,prompt_lint,core_state}.mjs` | 跨进程 `PLUGIN_DATA` 对齐、PID 存活排他锁、14 词库模型感知拼装与语法校验 | `.lock` 含 `{pid, at}`；会话指纹 LRU **`200`** 条；`proseVariant` 支持 `auto`（`Neon` 走 `novel`，`Carbon/Argon` 走 `realism`）/ `realism` / `novel`；自定义词库上限 **`16 KB`** |
 | `scripts/session_scope.mjs` | 单会话独立状态隔离（默认 `session`）、`detectedModels` 记忆与空白页单次预置 | 会话 `delimiter` 严格隔离不回写全局；同步宿主级 `cdpCleanerEnabled` 与 `uiDecoratorEnabled`；空白页预置 TTL **`30min`** |
 | `scripts/lore_and_presets.mjs` | 会话级剧情设定便签（`<lore_state>`）与预设克隆 / JSON 导入导出 / 会话重置 | 单会话便签上限 **`4,000` 字符**（LRU **`200`** 条）；支持 `reanchor`（省流）/ `always` / `off`；导出严格剔除任何密钥 |
-| `scripts/ctl.mjs` | 终端/脚本统一 CLI 控制器（桌面端日常优先用右侧面板零延迟操控） | 支持 `agent <rp-pure\|rp-worldbook\|main>`、`prose <auto\|realism\|novel>`、`toggle <dialogue\|cliche\|thought\|decorator\|...>`、`lore`、`clone`、`reset`、`export`、`import` |
-| `sidecars/panel/{http_security,main,cdp_agent_launcher}.mjs` | `sidecar_sdk` 右侧面板 HTTP/API 服务、`POST /api/launch-agent` 与 CDP 无刷新主代理导航器 | `parseBody` 限制 **`<= 128 KB`**；`radarTimer`（`4s`）仅在 CDP 处于 `active/paused` 时巡检；`pushState` 零白屏切换 `customSubagent` 并点亮 `selected-agent-chip` |
-| `sidecars/panel/{dom_cleaner,dom_decorator,cdp_cleaner}.mjs` | 本地 CDP 流式跨 `SPAN` 实时 `@@` 隐身 v3 + 富文本干净复制 + 零冲突纯文本卡片美化 v1 | `dom_cleaner` v3 只改 `TextNode.nodeValue`；`dom_decorator` v1 仅向独立 `<p>` 打 `data-rp-card="header\|thought"` 属性并挂单条 `<style>`（零节点包裹/删改，绝不触发 React `removeChild` 崩溃） |
-| `sidecars/panel/radar_log_scanner.mjs` | 第一层雷达：`language_server.log` 与 CLI 日志 `StringDecoder` 流式尾扫 | `StringDecoder('utf8')` 防多字节中文跨切片乱码；剔除 `> 7d` 陈旧日志；当前步严格归属窗 **`[startedAt - 1s, completedAt + 3s]`** |
-| `sidecars/panel/radar_secret.mjs` | 可选免费 AI Studio Key `0600` 原子隔离存储与 `:countTokens` | 原子写盘 + `0600`；内存 LRU **`128`** 条；外网 **`1.5s`** 超时无缝回退本地估算 |
-| `sidecars/panel/{radar_classifier,radar_engine}.mjs` | 第二层雷达：步进差分、真实底层模型捕获、12s 静默缓存与近 10 轮残差历史条 | 自动将 `GeneratorMetadata` 真实模型写入 `recordDetectedModel`；同 `lastStepIdx` 12s 内免重扫日志；`getSnapshot('')` 禁兜底首个会话防串台 |
-| `sidecars/panel/{index.html,styles.css,app.js,radar_ui.js,workbench_ui.js}` | 四档 `@container` 自适应三标签工作台 | 含纯净扮演主代理引导条、`Auto/Realism/Novel` 文风引擎切换、卡片美化开关及 14 词库在线微调校验 |
-| `scripts/{context_catalog,context_inventory,agent_context_attach,agent_factory}.mjs` | 本机初始上下文脱敏盘点、Token 预算估算、Windows `~/` 路径与可逆规则/技能托管内联及 `~/.gemini/config/agents/*.md` 工厂 | `collectContextInventory` 严格剥离 `env`/`headers` 密钥；frontmatter 统一转 `~/` 防 Windows 盘符报错；`excludeDefaultComponents: true` 时自动托管内联 `<user_rules>`/`<skills>` 并支持无损往返；`readSkillMeta` 支持 YAML 多行块标量 |
-| `sidecars/panel/{agent_api,agent_inventory_ui,agent_studio_ui,agent_studio.css}` | 第 4 标签页「主代理工坊 + 初始上下文全景」、动态顶栏启动胶囊与 `/api/context-inventory`、`/api/agents` REST 接口 | 1.5s 短 TTL 防高频重扫；经典 IIFE 严格遵循 `plugin://` 协议；`busy` + `aria-busy` 防连点与 `loadSeq` 乱序防护 |
-| `scripts/{selftest,selftest_dom_and_http,selftest_radar,selftest_agents,sync_host}.mjs` | 零依赖 `28/28` 正反向自检套件与 `66` 文件原子 SHA-256 宿主镜像同步器 | 全程强制使用临时隔离目录，含官方 `agy plugin validate --strict` 动态 YAML 与 Windows 路径/往返恢复实测校验 |
+| `scripts/ctl.mjs` | 终端/脚本统一 CLI 控制器（桌面端日常优先用右侧面板零延迟操控） | 支持 `agent <rp-pure\|rp-worldbook\|main\|自定义主代理名>`、`inventory`、`prose`、`toggle`、`lore`、`clone`、`reset`、`export`、`import`；严检 `--conv` 与 `spacer` 边界 |
+| `sidecars/panel/{http_security,main,cdp_agent_launcher}.mjs` | `sidecar_sdk` 右侧面板 HTTP/API 服务、防跨站/413 校验、快捷方式排队与 CDP 无刷新主代理导航器 | `parseBody` 字节/对象限制 `<= 128 KB`（抛 `413`）；`POST /api/radar/key` 严检字符串防误删 Key；复用 `getCachedLaunchableAgents` 避免轮询扫盘；`cdp_agent_launcher` 精准词边界匹配芯片与多窗口 `convId` 优先 |
+| `sidecars/panel/{dom_cleaner,dom_decorator,cdp_cleaner}.mjs` | 本地 CDP 流式跨 `SPAN` 实时 `@@` 隐身 v3 + 块级保换行富文本复制 + 零冲突纯文本卡片美化 v1 | `dom_cleaner` v3 仅修改 `TextNode.nodeValue`、复制保留 `\n\n` 且不拦截仅含 `<code>` 选区；`dom_decorator` v1 要求叙事时间/气温信号防 `Tech` 误伤；停用均自动 `disconnect()` 观察器；`syncNow` 支持尾随覆盖队列 |
+| `sidecars/panel/radar_log_scanner.mjs` | 第一层雷达：`language_server.log` 与 CLI 日志 `StringDecoder` 流式尾扫 | `nextRemainder <= 64 KB`、`bigint` 精确 `ino`、清理失效游标与 `pendingThreadModels` TTL、2s 合并同 monitor `llm_eval`+`runner_finished` 保留 `reason` |
+| `sidecars/panel/radar_secret.mjs` | 可选免费 AI Studio Key `0600` 原子隔离存储与 `:countTokens` | 可打印 ASCII 正则校验、并发单飞合并、真 LRU `128` 条、失败短 TTL 负缓存（4xx 60s / 超时 30s）、外网 `1.5s` 超时无缝回退 |
+| `sidecars/panel/{radar_classifier,radar_probe,radar_engine}.mjs` | 第二层雷达：步进差分、浏览器探针沙箱、真实模型捕获、按会话单飞与自动对冲调度器 | 仅 `api_live`/`api_cached` 启用精确模式；残差 `>1400t` 归 `context_spike_exempt`；长 `combinedAddedText` 抑噪防 `<lore_state>` 自激；修复多模态 `[]` 短路与流式步越界；支持 `force` 强扫与 `markMitigated` |
+| `sidecars/panel/{index.html,styles.css,app.js,radar_ui.js,workbench_ui.js}` | 四档 `@container` 自适应四标签工作台（含防连点、草稿脏保护与浅色高对比度令牌） | 含 `loreDirty` 防 4s 轮询清草稿、`applySeq` 防快慢乱序覆盖、失败回滚控件、`--danger-color`/`--sonar-color` `light-dark()` 令牌及 14 词库在线微调 |
+| `scripts/{context_catalog,context_inventory,agent_context_attach,agent_markdown,agent_factory}.mjs` | 初始上下文脱敏盘点、路径白名单安全校验、Windows `~/` + 可逆托管内联与 `~/.gemini/config/agents/*.md` 工厂 | `rules`/`skills`/`hooks` 严守 `inventory` 白名单与防符号链接读盘；`yamlScalar` 严格引号防破坏/篡改凭据；磁盘托管标记权威防覆盖外部代理；`excludeDefaultComponents: true` 下 `skills` 存 `# rp-studio-skills` 注释消宿主日志噪音 |
+| `sidecars/panel/{agent_api,agent_inventory_ui,agent_form_ui,agent_studio_ui,agent_studio.css}` | 第 4 标签页「主代理工坊 + 初始上下文全景」、动态顶栏启动胶囊与 REST 接口 | 暴露 `getCachedLaunchableAgents`（1.5s TTL）；未知 `action` 返 `400`；删代理固定 `selectedId` + 二次确认；补 `/` 菜单 `inheritCustomizations` 说明提示 |
+| `scripts/{selftest,selftest_dom_and_http,selftest_radar,selftest_agents,selftest_v160,sync_host}.mjs` | 零依赖 `32/32` 正反向自检套件与 `70` 文件差异原子镜像同步器 | 强制使用临时隔离目录，含 `v1.6.0` P0/P1 全闭环回归、`agy plugin validate --strict` 校验与宿主违禁残留/嵌套空目录清理 |
 
 ---
 
@@ -57,7 +57,8 @@
 | `v1.5.0` | 实装「主代理与初始上下文工坊 (Agent Studio)」第 4 工作台 Tab（脱敏全景盘点 + 实时 Token 预算条 + 工具/MCP/Rules/Skills/Hooks 自由勾选 + 跨禁用态单挂 MCP 后端安全装配 + `~/.gemini/config/agents/*.md` 原生发现落盘 + 动态顶部启动栏）、`ctl.mjs inventory`、多模态发图雷达豁免 (`media_exempt`)，经两路 `Carbon + High` 并行重构审计与真浏览器双截图闭环（`27/27` 自检全绿） |
 | `v1.5.2` | 根治 Windows 盘符路径（`C:/...`）触发宿主 `customization.go` / `discovery.go` 静默丢弃 `rules`/`skills` 与 `excludeDefaultComponents: true` 裁掉默认 `<user_rules>`/`<skills>` 模板及内联规则 `# ` 一级标题切裂 XML 的问题：拆出 `scripts/agent_context_attach.mjs`（`~/` 序列化、可逆托管内联块、`demoteMarkdownH1`、`# rp-studio-rules` 无索引恢复）、升级 `readSkillMeta` YAML 块标量解析并新增 `selftest_agents.mjs` 第 5 组回归（`28/28` 全绿） |
 | `v1.5.3` | 中文化 `agents/rp-pure.md`、`agents/rp-worldbook.md` 描述及 `plugin.json` 摘要，并同步升级 GitHub 主页 `README.md` 全量功能介绍 |
-| `v1.5.4` (当前) | 移除低效且占常驻 `<skills>` 上下文的 `skills/rp` 与 `skills/spacer` 斜杠技能及 `plugin.json` `suggestedPrompts`（桌面端统一用右侧面板 0 延迟 0 Token 操控，保留 `scripts/ctl.mjs` 终端备用），同步清理 `agents/rp-worldbook.md` 引用并在 `selftest.mjs` 与 `sync_host.mjs` 加固无 `skills/` 断言与目录清理（`67` 仓文件 / `28/28` 自检全绿） |
+| `v1.5.4` | 移除低效且占常驻 `<skills>` 上下文的 `skills/rp` 与 `skills/spacer` 斜杠技能及 `plugin.json` `suggestedPrompts`（桌面端统一用右侧面板 0 延迟 0 Token 操控，保留 `scripts/ctl.mjs` 终端备用），同步清理 `agents/rp-worldbook.md` 引用并在 `selftest.mjs` 与 `sync_host.mjs` 加固无 `skills/` 断言与目录清理 |
+| `v1.6.0` (当前) | 3 路 Gemini 全仓安全与工程审计闭环清零：修复 P0 工坊路径白名单与凭据全脱敏、全部 16 项 P1 与 18 项 P2（防 ABA 文件锁、两阶段代码仓防偷领、`yamlScalar` 加固、磁盘托管标记权威、防冲突托管块、HTTP 413 与防误删 Key、富文本跨段保换行复制、便签防 4s 轮询清空、单飞排队、Node 24 ASAR 与快捷方式脚本、雷达 5 项核心真 Bug、前端防乱序/防误删与 `/` 菜单提示），拆出 `agent_markdown.mjs` / `radar_probe.mjs` / `agent_form_ui.js` 并拆减 `HOST_CONTRACTS_AND_ARCHITECTURE.md`，新增 `selftest_v160.mjs` 实现 **`32/32`** 自检全绿 |
 
 ---
 

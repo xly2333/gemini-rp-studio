@@ -2,12 +2,12 @@
  * 会话级独立状态隔离、新对话单次领用与真实模型家族缓存引擎 (Session Scope Engine)。
  */
 
-import { existsSync, readFileSync } from 'node:fs';
 import {
   DEFAULT_STATE,
   getStatePaths,
   loadState,
   normalizeState,
+  readJsonFileSafe,
   sanitizeConvId,
   sanitizeDelimiter,
   saveState,
@@ -101,12 +101,7 @@ function trimDetectedModels(detectedModels, maxEntries = MAX_CONV_STATES) {
 
 export function loadConvStore(env = process.env) {
   const filePath = getConvStatesFilePath(env);
-  try {
-    if (!existsSync(filePath)) return normalizeConvStore({});
-    return normalizeConvStore(JSON.parse(readFileSync(filePath, 'utf8')));
-  } catch {
-    return normalizeConvStore({});
-  }
+  return normalizeConvStore(readJsonFileSafe(filePath, () => ({})));
 }
 
 export function getDetectedModel(convId = '', env = process.env) {
@@ -170,18 +165,30 @@ export function getScopeInfo(convId = '', env = process.env) {
   };
 }
 
-export function loadEffectiveState(convId = '', env = process.env, options = {}) {
+export function loadEffectiveStateWithMeta(convId = '', env = process.env, options = {}) {
   const cleanId = sanitizeConvId(convId, '');
   const concrete = Boolean(cleanId && cleanId !== 'default');
   const globalState = loadState(env);
   const filePath = getConvStatesFilePath(env);
 
   if (options.claimPendingNewConv && concrete) {
-    const claimed = withFileLock(filePath, () => {
+    return withFileLock(filePath, () => {
       const store = loadConvStore(env);
-      if (store.scopeMode !== 'session') return null;
-      if (store.conversations[cleanId]) return store.conversations[cleanId].state;
-      if (!store.pendingNewConv) return null;
+      if (store.scopeMode !== 'session') {
+        return { state: globalState, claimedPending: false };
+      }
+      if (store.conversations[cleanId]?.state) {
+        return {
+          state: mergeHostFlags(store.conversations[cleanId].state, globalState),
+          claimedPending: false,
+        };
+      }
+      if (!store.pendingNewConv?.state) {
+        return {
+          state: buildCleanSessionDefault(globalState),
+          claimedPending: false,
+        };
+      }
       const inherited = mergeHostFlags(store.pendingNewConv.state, globalState);
       store.conversations[cleanId] = {
         state: inherited,
@@ -190,30 +197,34 @@ export function loadEffectiveState(convId = '', env = process.env, options = {})
       store.pendingNewConv = null;
       store.conversations = trimConversationsLru(store.conversations);
       writeJsonAtomic(filePath, store);
-      return inherited;
+      return { state: inherited, claimedPending: true };
     });
-    if (claimed) {
-      return mergeHostFlags(claimed, globalState);
-    }
   }
 
   const store = loadConvStore(env);
   if (store.scopeMode === 'global') {
-    return globalState;
+    return { state: globalState, claimedPending: false };
   }
 
   if (concrete) {
     const hit = store.conversations[cleanId];
     if (hit && hit.state) {
-      return mergeHostFlags(hit.state, globalState);
+      return { state: mergeHostFlags(hit.state, globalState), claimedPending: false };
     }
-    return buildCleanSessionDefault(globalState);
+    return { state: buildCleanSessionDefault(globalState), claimedPending: false };
   }
 
   if (store.pendingNewConv && store.pendingNewConv.state) {
-    return mergeHostFlags(store.pendingNewConv.state, globalState);
+    return {
+      state: mergeHostFlags(store.pendingNewConv.state, globalState),
+      claimedPending: false,
+    };
   }
-  return buildCleanSessionDefault(globalState);
+  return { state: buildCleanSessionDefault(globalState), claimedPending: false };
+}
+
+export function loadEffectiveState(convId = '', env = process.env, options = {}) {
+  return loadEffectiveStateWithMeta(convId, env, options).state;
 }
 
 export function saveEffectiveState(
@@ -225,18 +236,25 @@ export function saveEffectiveState(
   const cleanId = sanitizeConvId(convId, '');
   const concrete = Boolean(cleanId && cleanId !== 'default');
   const forceGlobal = Boolean(options.forceGlobal);
+  if (forceGlobal) {
+    return saveState(patchOrUpdater, env);
+  }
   const filePath = getConvStatesFilePath(env);
-
   const storeSnap = loadConvStore(env);
-  if (forceGlobal || storeSnap.scopeMode === 'global') {
+  if (storeSnap.scopeMode === 'global') {
     return saveState(patchOrUpdater, env);
   }
 
   const globalBefore = loadState(env);
   let hostPatch = null;
+  let switchedToGlobal = false;
 
   const resultState = withFileLock(filePath, () => {
     const store = loadConvStore(env);
+    if (store.scopeMode === 'global') {
+      switchedToGlobal = true;
+      return null;
+    }
     const current = concrete
       ? store.conversations[cleanId]?.state
         ? mergeHostFlags(store.conversations[cleanId].state, globalBefore)
@@ -258,14 +276,15 @@ export function saveEffectiveState(
           };
 
     const next = normalizeState(rawNext);
-    if (
-      next.cdpCleanerEnabled !== globalBefore.cdpCleanerEnabled ||
-      next.uiDecoratorEnabled !== globalBefore.uiDecoratorEnabled
-    ) {
-      hostPatch = {
-        cdpCleanerEnabled: next.cdpCleanerEnabled,
-        uiDecoratorEnabled: next.uiDecoratorEnabled,
-      };
+    const changedHost = {};
+    if (next.cdpCleanerEnabled !== current.cdpCleanerEnabled) {
+      changedHost.cdpCleanerEnabled = next.cdpCleanerEnabled;
+    }
+    if (next.uiDecoratorEnabled !== current.uiDecoratorEnabled) {
+      changedHost.uiDecoratorEnabled = next.uiDecoratorEnabled;
+    }
+    if (Object.keys(changedHost).length > 0) {
+      hostPatch = changedHost;
     }
 
     if (concrete) {
@@ -287,8 +306,13 @@ export function saveEffectiveState(
     return next;
   });
 
+  if (switchedToGlobal) {
+    return saveState(patchOrUpdater, env);
+  }
+
   if (hostPatch) {
-    saveState(hostPatch, env);
+    const savedGlobal = saveState(hostPatch, env);
+    return mergeHostFlags(resultState, savedGlobal);
   }
 
   return resultState;
@@ -349,6 +373,7 @@ export function setScopeMode(nextMode, activeConvId = '', env = process.env) {
           state: globalBefore,
           updatedAt: Date.now(),
         };
+        store.conversations = trimConversationsLru(store.conversations);
       }
       if (globalBefore.profile !== 'tech' || globalBefore.spacerMode !== 0) {
         deferredGlobalPatch = { profile: 'tech', spacerMode: 0 };

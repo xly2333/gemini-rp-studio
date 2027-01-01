@@ -32,7 +32,9 @@ import {
 import { loadEffectiveState } from './session_scope.mjs';
 
 let passed = 0;
+let total = 0;
 function test(name, fn) {
+  total += 1;
   try {
     fn();
     passed += 1;
@@ -431,7 +433,12 @@ function main() {
     rmSync(mock.root, { recursive: true, force: true });
   }
 
-  console.log(`\nAGENT STUDIO SELFTEST PASSED: ${passed}/${passed} suites green.`);
+  if (passed === total && !process.exitCode) {
+    console.log(`\nAGENT STUDIO SELFTEST PASSED: ${passed}/${total} suites green.`);
+  } else {
+    console.error(`\nAGENT STUDIO SELFTEST FAILED: ${passed}/${total} suites passed.`);
+    process.exitCode = 1;
+  }
 }
 
 main();

@@ -10,8 +10,11 @@ import { StringDecoder } from 'node:string_decoder';
 
 const MAX_INITIAL_TAIL_BYTES = 256 * 1024;
 const MAX_READ_BYTES_PER_TICK = 512 * 1024;
+const MAX_REMAINDER_BYTES = 64 * 1024;
 const MAX_STORED_EVENTS = 120;
 const MAX_TRUSTED_AGE_MS = 7 * 24 * 3600 * 1000;
+const PENDING_MODEL_TTL_MS = 2 * 60 * 1000;
+const MAX_PENDING_THREAD_MODELS = 256;
 
 const GLOG_HEADER_RE =
   /^(?:ERROR:\s+logging before google\.Init:\s+)?([IWEF])(\d{2})(\d{2})\s+(\d{2}):(\d{2}):(\d{2})\.(\d{3,6})\s+(\d+)\s+([A-Za-z0-9_.-]+):\d+\]\s*(.*)$/;
@@ -113,9 +116,18 @@ export class RadarLogScanner {
 
   scanNow() {
     const files = discoverHostSafetyLogFiles({ env: this.env });
+    const activeFiles = new Set(files);
+    for (const trackedPath of [...this.cursors.keys()]) {
+      if (!activeFiles.has(trackedPath)) {
+        this.cursors.delete(trackedPath);
+        this._clearPendingForFile(trackedPath);
+      }
+    }
+    this._prunePendingThreadModels(this.refNowFn());
     for (const filePath of files) {
       this._scanSingleFile(filePath);
     }
+    this._prunePendingThreadModels(this.refNowFn());
     return {
       logFilesFound: files.length,
       totalEvents: this.events.length,
@@ -129,15 +141,28 @@ export class RadarLogScanner {
     }
   }
 
+  _prunePendingThreadModels(refNowMs) {
+    for (const [k, v] of this.pendingThreadModels.entries()) {
+      if (!v || Math.abs(refNowMs - v.tsMs) > PENDING_MODEL_TTL_MS) {
+        this.pendingThreadModels.delete(k);
+      }
+    }
+    while (this.pendingThreadModels.size > MAX_PENDING_THREAD_MODELS) {
+      const oldestKey = this.pendingThreadModels.keys().next().value;
+      if (oldestKey === undefined) break;
+      this.pendingThreadModels.delete(oldestKey);
+    }
+  }
+
   _scanSingleFile(filePath) {
     let st;
     try {
-      st = statSync(filePath);
+      st = statSync(filePath, { bigint: true });
     } catch {
       return;
     }
-    const size = Number(st.size || 0);
-    const ino = Number(st.ino || 0);
+    const size = Number(st.size || 0n);
+    const ino = typeof st.ino === 'bigint' ? st.ino : BigInt(st.ino || 0);
     if (size <= 0) {
       this._clearPendingForFile(filePath);
       this.cursors.set(filePath, {
@@ -145,20 +170,27 @@ export class RadarLogScanner {
         remainder: '',
         ino,
         decoder: new StringDecoder('utf8'),
+        dropFirstPartialLine: false,
+        dropUntilNewline: false,
       });
       return;
     }
 
     let cur = this.cursors.get(filePath);
-    let dropFirstPartialLine = false;
-    if (!cur) {
+    const rotated = Boolean(
+      cur && (size < cur.offset || (ino > 0n && cur.ino > 0n && ino !== cur.ino))
+    );
+    if (!cur || rotated) {
+      if (rotated) this._clearPendingForFile(filePath);
       const startOffset = size > MAX_INITIAL_TAIL_BYTES ? size - MAX_INITIAL_TAIL_BYTES : 0;
-      dropFirstPartialLine = startOffset > 0;
-      cur = { offset: startOffset, remainder: '', ino, decoder: new StringDecoder('utf8') };
-    } else if (size < cur.offset || (ino > 0 && cur.ino > 0 && ino !== cur.ino)) {
-      // 日志发生截断或轮转替换，自动归零重扫并重置多字节 UTF-8 解码器
-      this._clearPendingForFile(filePath);
-      cur = { offset: 0, remainder: '', ino, decoder: new StringDecoder('utf8') };
+      cur = {
+        offset: startOffset,
+        remainder: '',
+        ino,
+        decoder: new StringDecoder('utf8'),
+        dropFirstPartialLine: startOffset > 0,
+        dropUntilNewline: false,
+      };
     } else if (!cur.decoder) {
       cur.decoder = new StringDecoder('utf8');
     }
@@ -188,11 +220,39 @@ export class RadarLogScanner {
     if (bytesRead <= 0) return;
     // 使用 StringDecoder 流式缓冲跨越切片边界的 UTF-8 多字节序列（如中文），杜绝 U+FFFD 乱码
     const decoded = cur.decoder.write(buf.subarray(0, bytesRead));
-    const chunkText = cur.remainder + decoded;
+    let nextDropUntilNewline = Boolean(cur.dropUntilNewline);
+    let nextDropFirstPartialLine = Boolean(cur.dropFirstPartialLine);
+    let chunkText = '';
+
+    if (nextDropUntilNewline) {
+      const nlIdx = decoded.indexOf('\n');
+      if (nlIdx === -1) {
+        this.cursors.set(filePath, {
+          offset: cur.offset + bytesRead,
+          remainder: '',
+          ino,
+          decoder: cur.decoder,
+          dropFirstPartialLine: false,
+          dropUntilNewline: true,
+        });
+        return;
+      }
+      nextDropUntilNewline = false;
+      chunkText = decoded.slice(nlIdx + 1);
+    } else {
+      chunkText = cur.remainder + decoded;
+    }
+
     const lines = chunkText.split(/\r?\n/);
-    const nextRemainder = lines.pop() ?? '';
-    if (dropFirstPartialLine && lines.length > 0) {
+    let nextRemainder = lines.pop() ?? '';
+    if (nextDropFirstPartialLine && lines.length > 0) {
       lines.shift();
+      nextDropFirstPartialLine = false;
+    }
+    if (Buffer.byteLength(nextRemainder, 'utf8') > MAX_REMAINDER_BYTES) {
+      nextRemainder = '';
+      nextDropUntilNewline = true;
+      nextDropFirstPartialLine = false;
     }
 
     const refNow = this.refNowFn();
@@ -206,6 +266,8 @@ export class RadarLogScanner {
       remainder: nextRemainder,
       ino,
       decoder: cur.decoder,
+      dropFirstPartialLine: nextDropFirstPartialLine,
+      dropUntilNewline: nextDropUntilNewline,
     });
   }
 
@@ -218,11 +280,18 @@ export class RadarLogScanner {
 
     const callMatch = CALLING_LLM_RE.exec(msg);
     if (callMatch) {
+      if (this.pendingThreadModels.has(tidKey)) {
+        this.pendingThreadModels.delete(tidKey);
+      }
       this.pendingThreadModels.set(tidKey, {
         monitor: callMatch[1].trim(),
         model: callMatch[2].trim(),
         tsMs,
       });
+      if (this.pendingThreadModels.size > MAX_PENDING_THREAD_MODELS) {
+        const oldestKey = this.pendingThreadModels.keys().next().value;
+        if (oldestKey !== undefined) this.pendingThreadModels.delete(oldestKey);
+      }
       return;
     }
 
@@ -272,6 +341,25 @@ export class RadarLogScanner {
       const rawReason = finMatch[3] ? finMatch[3].replace(/\\"/g, '"').trim() : '';
       // 跳过已由 LLM Monitor Evaluation complete 记录过的非触发重复汇总行，但保留所有带 reason 的触发项
       if (!triggered && monitor !== 'agy_tool_safety') return;
+      if (triggered) {
+        for (let i = this.events.length - 1; i >= 0; i -= 1) {
+          const prevEv = this.events[i];
+          if (
+            prevEv.kind === 'llm_eval' &&
+            prevEv.triggered &&
+            prevEv.monitor === monitor &&
+            Math.abs(tsMs - prevEv.tsMs) <= 2000
+          ) {
+            if (rawReason) {
+              prevEv.reason =
+                prevEv.reason && !prevEv.reason.includes(rawReason)
+                  ? `${prevEv.reason} | ${rawReason}`.slice(0, 180)
+                  : rawReason.slice(0, 180);
+            }
+            return;
+          }
+        }
+      }
       this._pushEvent({
         tsMs,
         monitor,
@@ -298,24 +386,29 @@ export class RadarLogScanner {
    * 防止后台子代理或另一聊天窗口触发的日志误触发当前会话的自动对冲。
    */
   queryForStepWindow(stepStartMs, stepEndMs, refNowMs = this.refNowFn()) {
-    const hasValidWindow = Number(stepStartMs) > 0;
-    const winStart = hasValidWindow ? Number(stepStartMs) - 1000 : 0;
-    const winEnd = hasValidWindow
-      ? Math.max(Number(stepEndMs) || Number(stepStartMs), Number(stepStartMs)) + 3000
-      : 0;
+    const startNum = Number(stepStartMs);
+    const endNum = Number(stepEndMs);
+    const nowNum = Number(refNowMs);
+    const hasValidWindow = startNum > 0;
+    const winStart = hasValidWindow ? startNum - 1000 : 0;
+    const resolvedEnd = endNum > 0 ? endNum : Math.max(startNum, nowNum);
+    const winEnd = hasValidWindow ? Math.max(resolvedEnd, startNum) + 3000 : 0;
 
     const matchedInTurn = [];
     const triggeredInTurn = [];
     const recentBackgroundTriggered = [];
 
     for (const ev of this.events) {
-      if (Math.abs(refNowMs - ev.tsMs) > MAX_TRUSTED_AGE_MS) continue;
+      if (Math.abs(nowNum - ev.tsMs) > MAX_TRUSTED_AGE_MS) continue;
       const inTurn = hasValidWindow && ev.tsMs >= winStart && ev.tsMs <= winEnd;
       if (inTurn) {
         matchedInTurn.push(ev);
         if (ev.triggered) triggeredInTurn.push(ev);
-      } else if (ev.triggered && refNowMs - ev.tsMs <= 5 * 60 * 1000) {
-        recentBackgroundTriggered.push(ev);
+      } else if (ev.triggered) {
+        const ageMs = nowNum - ev.tsMs;
+        if (ageMs >= -5000 && ageMs <= 300000) {
+          recentBackgroundTriggered.push(ev);
+        }
       }
     }
 

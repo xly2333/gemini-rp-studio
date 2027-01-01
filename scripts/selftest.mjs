@@ -85,7 +85,7 @@ function main() {
       const buf = readFileSync(f);
       const hasBom = buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf;
       assert.equal(hasBom, false, `BOM found in ${f}`);
-      assert.equal(buf.toString('utf8').includes('\r\n'), false, `CRLF found in ${f}`);
+      assert.equal(buf.toString('utf8').includes('\r'), false, `CR/CRLF found in ${f}`);
     }
   });
 
@@ -151,12 +151,15 @@ function main() {
 
     assert.ok(html.includes('src="/preload.js"'));
     assert.ok(html.includes('src="/workbench_ui.js"'));
+    assert.ok(html.includes('src="/agent_form_ui.js"'));
     assert.equal(html.includes('type="module"'), false);
     assert.ok(html.includes('data-scope="session"'));
     assert.ok(html.includes('data-tab="lore"'));
+    assert.ok(html.includes('data-tab="agents"'));
     assert.ok(appJs.includes('X-Sidecar-Token') && appJs.includes('X-RP-Conv-Id'));
     assert.equal(mainMjs.includes('execFileSync'), false);
     assert.ok(cleaner.includes("url.startsWith('plugin://')"));
+    assert.ok(css.includes('@container card (min-width: 480px)'));
     assert.ok(css.includes('@container shell (min-width: 680px)'));
     assert.ok(css.includes('@container shell (min-width: 1060px)'));
     assert.ok(css.includes('@media (prefers-color-scheme: dark) {\n  :root {'));
@@ -393,6 +396,7 @@ function main() {
     'selftest_dom_and_http.mjs',
     'selftest_radar.mjs',
     'selftest_agents.mjs',
+    'selftest_v160.mjs',
   ]) {
     const subRes = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, 'scripts', subScript)], {
       stdio: 'inherit',

@@ -16,7 +16,11 @@ const BANNED_LINT_PHRASES = [
 
 let promptsCatalog = {};
 let promptFiles = [];
+let promptsLoadPromise = null;
 let currentLoreMode = 'reanchor';
+let loreDirty = false;
+let lastSavedLoreText = '';
+let lastLoreScopeKey = '';
 let bound = false;
 let wbApiCall = null;
 let wbRenderSnapshot = null;
@@ -74,7 +78,7 @@ function lintPromptClient(filename, rawText, defaultText = '') {
   if (stripped.includes('/') || stripped.includes('+')) {
     warnings.push('含 "/" 或 "+" 粘连符（建议改空格分词）');
   }
-  if (/\b(?:do not|don't|never|forbidden)\b/i.test(stripped)) {
+  if (/\b(?:do not|don't|never|forbidden|prohibited)\b/i.test(stripped)) {
     warnings.push('含否定禁令词（建议改 "A -> B" 正向写法）');
   }
 
@@ -131,7 +135,7 @@ function renderPromptSelector(keepSelection = true) {
   const sel = el('selectPromptFile');
   if (!sel) return;
   const prevVal = keepSelection ? sel.value : '';
-  sel.innerHTML = '';
+  sel.textContent = '';
   for (const name of promptFiles) {
     const opt = document.createElement('option');
     opt.value = name;
@@ -149,14 +153,20 @@ function renderPromptSelector(keepSelection = true) {
 
 async function loadPromptsCatalog() {
   if (!wbApiCall) return;
-  try {
-    const data = await wbApiCall('/api/prompts', 'GET');
-    promptFiles = data.files || [];
-    promptsCatalog = data.prompts || {};
-    renderPromptSelector();
-  } catch (err) {
-    if (wbShowToast) wbShowToast(err.message, true);
-  }
+  if (promptsLoadPromise) return promptsLoadPromise;
+  promptsLoadPromise = (async () => {
+    try {
+      const data = await wbApiCall('/api/prompts', 'GET');
+      promptFiles = data.files || [];
+      promptsCatalog = data.prompts || {};
+      renderPromptSelector();
+    } catch (err) {
+      if (wbShowToast) wbShowToast(err.message, true);
+    } finally {
+      promptsLoadPromise = null;
+    }
+  })();
+  return promptsLoadPromise;
 }
 
 function ensurePromptsLoaded() {
@@ -167,6 +177,12 @@ function ensurePromptsLoaded() {
 
 function renderLoreSection(snap) {
   const lore = snap?.lore || { text: '', injectMode: 'reanchor' };
+  const scopeKey = `${snap?.scope?.scopeMode || 'session'}:${snap?.scope?.conversationId || ''}`;
+  if (lastLoreScopeKey && lastLoreScopeKey !== scopeKey) {
+    loreDirty = false;
+  }
+  lastLoreScopeKey = scopeKey;
+  lastSavedLoreText = String(lore.text || '');
   currentLoreMode = lore.injectMode || 'reanchor';
 
   document.querySelectorAll('[data-lore-mode]').forEach((btn) => {
@@ -174,17 +190,19 @@ function renderLoreSection(snap) {
   });
 
   const ta = el('textareaLore');
-  if (ta && document.activeElement !== ta) {
-    ta.value = lore.text || '';
+  if (ta && !loreDirty && ta.value !== lastSavedLoreText) {
+    ta.value = lastSavedLoreText;
   }
+  const currentText = ta ? ta.value : lastSavedLoreText;
   const stats = el('loreCharStats');
   if (stats) {
-    const len = (ta ? ta.value : lore.text || '').length;
-    stats.textContent = `${len} / 4000 (~${estimateTokensLocal(ta ? ta.value : lore.text)}t)`;
+    stats.textContent = `${currentText.length} / 4000 (~${estimateTokensLocal(currentText)}t)`;
   }
   const hint = el('loreStatusHint');
   if (hint) {
-    if (!lore.text) {
+    if (loreDirty) {
+      hint.textContent = '有未保存修改（点击右侧「保存便签」生效）';
+    } else if (!lastSavedLoreText) {
       hint.textContent = '当前会话未填写设定便签（0 额外开销）';
     } else if (currentLoreMode === 'off') {
       hint.textContent = '已存为皮下备忘录（不注入给模型）';
@@ -256,8 +274,12 @@ function bindWorkbenchEvents({ apiCall, renderSnapshot, showToast }) {
 
   el('textareaLore')?.addEventListener('input', (ev) => {
     const val = ev.target.value || '';
+    loreDirty = true;
     if (el('loreCharStats')) {
       el('loreCharStats').textContent = `${val.length} / 4000 (~${estimateTokensLocal(val)}t)`;
+    }
+    if (el('loreStatusHint')) {
+      el('loreStatusHint').textContent = '有未保存修改（点击右侧「保存便签」生效）';
     }
   });
 
@@ -270,6 +292,8 @@ function bindWorkbenchEvents({ apiCall, renderSnapshot, showToast }) {
           text,
           injectMode: currentLoreMode,
         });
+        loreDirty = false;
+        lastSavedLoreText = String(snap?.lore?.text || '');
         if (wbRenderSnapshot) wbRenderSnapshot(snap);
         if (wbShowToast) wbShowToast(`便签注入模式: ${currentLoreMode}`);
       } catch (err) {
@@ -285,6 +309,8 @@ function bindWorkbenchEvents({ apiCall, renderSnapshot, showToast }) {
         text,
         injectMode: currentLoreMode,
       });
+      loreDirty = false;
+      lastSavedLoreText = String(snap?.lore?.text || '');
       if (wbRenderSnapshot) wbRenderSnapshot(snap);
       if (wbShowToast) wbShowToast(text.trim() ? '会话设定便签已保存' : '已清空本会话设定便签');
     } catch (err) {
@@ -315,7 +341,14 @@ function bindWorkbenchEvents({ apiCall, renderSnapshot, showToast }) {
       const res = await wbApiCall('/api/launch-agent', 'POST', { agent });
       if (wbRenderSnapshot) wbRenderSnapshot(res);
       if (wbShowToast) {
-        if (agent === 'main') {
+        if (res.launch?.settled === false) {
+          wbShowToast(
+            agent === 'main'
+              ? '已发送切回默认主代理跳转指令但未检测到芯片确认，请检查桌面主窗口'
+              : `已发送 ${agent} 跳转指令但未检测到芯片确认，请检查桌面主窗口`,
+            true
+          );
+        } else if (agent === 'main') {
           wbShowToast('已切回默认全量编程主智能体（新建对话保持 Tech 0 注入）');
         } else {
           const chip = res.launch?.activeChip ? `（输入框已挂 ${res.launch.activeChip}）` : '';
@@ -335,6 +368,8 @@ function bindWorkbenchEvents({ apiCall, renderSnapshot, showToast }) {
   el('btnResetSession')?.addEventListener('click', async () => {
     try {
       const snap = await wbApiCall('/api/preset', 'POST', { action: 'reset_session' });
+      loreDirty = false;
+      lastSavedLoreText = String(snap?.lore?.text || '');
       if (wbRenderSnapshot) wbRenderSnapshot(snap);
       if (wbShowToast) wbShowToast('本会话已重置为 Tech 0 注入并清除历史指纹');
     } catch (err) {
@@ -377,6 +412,8 @@ function bindWorkbenchEvents({ apiCall, renderSnapshot, showToast }) {
       const text = await file.text();
       const preset = JSON.parse(text);
       const snap = await wbApiCall('/api/preset', 'POST', { action: 'import', preset });
+      loreDirty = false;
+      lastSavedLoreText = String(snap?.lore?.text || '');
       if (wbRenderSnapshot) wbRenderSnapshot(snap);
       if (wbShowToast) wbShowToast(`已成功导入预设 (${snap.state?.profile || 'ok'})`);
     } catch (err) {

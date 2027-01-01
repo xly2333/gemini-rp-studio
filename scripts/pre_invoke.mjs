@@ -1,6 +1,6 @@
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
   assemblePromptPayload,
   computeConfigHash,
@@ -13,6 +13,7 @@ import { resolveActiveLoreText } from './lore_and_presets.mjs';
 import {
   getDetectedModel,
   loadEffectiveState,
+  loadEffectiveStateWithMeta,
   normalizeModelFamily,
   recordDetectedModel,
 } from './session_scope.mjs';
@@ -20,6 +21,17 @@ import {
 function emitEmptyAndExit() {
   process.stdout.write('{}\n');
   process.exit(0);
+}
+
+function isValidFreshInitialSteps(raw) {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && Number.isInteger(raw) && raw >= 0 && raw <= 3;
+  }
+  if (typeof raw === 'string' && /^\d+$/.test(raw.trim())) {
+    const n = Number(raw.trim());
+    return Number.isFinite(n) && Number.isInteger(n) && n >= 0 && n <= 3;
+  }
+  return false;
 }
 
 export function evaluatePreInvocation(input, env = process.env) {
@@ -33,21 +45,25 @@ export function evaluatePreInvocation(input, env = process.env) {
   const convId = sanitizeConvId(input.conversationId, 'default');
   const sessions = loadSessions(env);
   const prev = sessions[convId] || null;
+  const isFreshConversation = !prev && isValidFreshInitialSteps(input.initialNumSteps);
 
-  const stepsNum = Number(input.initialNumSteps);
-  const isFreshConversation =
-    !prev &&
-    input.initialNumSteps !== undefined &&
-    input.initialNumSteps !== null &&
-    Number.isFinite(stepsNum) &&
-    stepsNum <= 3;
-
-  const rawState = loadEffectiveState(convId, env, {
-    claimPendingNewConv: isFreshConversation,
+  const peekState = loadEffectiveState(convId, env, {
+    claimPendingNewConv: false,
   });
+  const inCodeRepo = isCodeWorkspace(input.workspacePaths);
+  const peekShielded = Boolean(peekState.codeRepoGuard) && inCodeRepo;
 
-  const shieldedByCodeRepo =
-    Boolean(rawState.codeRepoGuard) && isCodeWorkspace(input.workspacePaths);
+  let rawState = peekState;
+  let claimedPending = false;
+  if (!peekShielded && isFreshConversation) {
+    const claimed = loadEffectiveStateWithMeta(convId, env, {
+      claimPendingNewConv: true,
+    });
+    rawState = claimed.state;
+    claimedPending = Boolean(claimed.claimedPending);
+  }
+
+  const shieldedByCodeRepo = peekShielded || (Boolean(rawState.codeRepoGuard) && inCodeRepo);
   const state = shieldedByCodeRepo
     ? { ...rawState, profile: 'tech', spacerMode: 0 }
     : rawState;
@@ -64,7 +80,7 @@ export function evaluatePreInvocation(input, env = process.env) {
   const loreText = shieldedByCodeRepo
     ? ''
     : resolveActiveLoreText(convId, state, prev, env, {
-        claimPendingNewConv: isFreshConversation,
+        claimPendingNewConv: claimedPending,
       });
 
   if (!prev && state.profile === 'tech' && state.spacerMode === 0) {
@@ -138,10 +154,28 @@ function main() {
   }
 }
 
-const isDirectRun =
-  Boolean(process.argv[1]) &&
-  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+function normalizeEntryPath(filePath) {
+  const resolved = path.resolve(filePath);
+  let real = resolved;
+  try {
+    real = realpathSync(resolved);
+  } catch {}
+  return process.platform === 'win32' ? real.toLowerCase() : real;
+}
 
-if (isDirectRun) {
+function isDirectEntry() {
+  if (!process.argv[1]) return false;
+  try {
+    const selfPath = fileURLToPath(import.meta.url);
+    return normalizeEntryPath(process.argv[1]) === normalizeEntryPath(selfPath);
+  } catch {
+    const argvHref = pathToFileURL(path.resolve(process.argv[1])).href;
+    return process.platform === 'win32'
+      ? argvHref.toLowerCase() === import.meta.url.toLowerCase()
+      : argvHref === import.meta.url;
+  }
+}
+
+if (isDirectEntry()) {
   main();
 }

@@ -5,7 +5,13 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$utf8NoBom = [System.Text.UTF8Encoding]::new($false)
+$OutputEncoding = $utf8NoBom
+try { [Console]::OutputEncoding = $utf8NoBom } catch {}
+
 $Flag = '--remote-debugging-port=0'
+$AnyPortRe = '(?i)(?:^|\s)--remote-debugging-port(?:=|\s+)\d+(?=\s|$)'
+$ZeroPortTokenRe = '(?i)(?:^|\s)--remote-debugging-port(?:=|\s+)0(?=\s|$)'
 
 $SearchDirs = @(
   [Environment]::GetFolderPath('Desktop'),
@@ -24,25 +30,29 @@ foreach ($dir in $SearchDirs) {
     try {
       $sc = $WshShell.CreateShortcut($file.FullName)
       $target = [string]$sc.TargetPath
-      if ($file.BaseName -notmatch 'Antigravity' -and $target -notmatch 'Antigravity\.exe$') {
+      if ($target -notmatch '(?i)(?:^|[\\/])Antigravity\.exe$') {
         continue
       }
       $origArgs = [string]$sc.Arguments
-      $hasFlag = $origArgs -match '--remote-debugging-port=\d+'
+      $hasFlag = [bool]($origArgs -match $AnyPortRe)
+      $hasZeroFlag = [bool]($origArgs -match $ZeroPortTokenRe)
       $changed = $false
       $errorMsg = ''
 
       if (-not $StatusOnly) {
         try {
-          if ($Undo -and $hasFlag) {
-            $newArgs = (($origArgs -replace '--remote-debugging-port=\S+', '') -replace '\s+', ' ').Trim()
-            $sc.Arguments = $newArgs
-            $sc.Save()
-            $origArgs = $newArgs
-            $hasFlag = $false
-            $changed = $true
-          } elseif (-not $Undo -and -not $hasFlag) {
-            $newArgs = if ($origArgs.Trim()) { "$($origArgs.Trim()) $Flag" } else { $Flag }
+          if ($Undo) {
+            if ($hasZeroFlag) {
+              $newArgs = ([regex]::Replace($origArgs, $ZeroPortTokenRe, '')).Trim()
+              $sc.Arguments = $newArgs
+              $sc.Save()
+              $origArgs = $newArgs
+              $hasFlag = [bool]($origArgs -match $AnyPortRe)
+              $changed = $true
+            }
+          } elseif (-not $hasFlag) {
+            $trimmed = $origArgs.Trim()
+            $newArgs = if ($trimmed) { "$trimmed $Flag" } else { $Flag }
             $sc.Arguments = $newArgs
             $sc.Save()
             $origArgs = $newArgs
@@ -68,12 +78,18 @@ foreach ($dir in $SearchDirs) {
   }
 }
 
-$PortFile = Join-Path $env:APPDATA 'Antigravity\DevToolsActivePort'
 $ActivePort = $null
-if (Test-Path $PortFile) {
-  $firstLine = (Get-Content -Path $PortFile -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -First 1)
-  if ($firstLine -and $firstLine.Trim() -match '^\d+$') {
-    $ActivePort = [int]$firstLine.Trim()
+$PortCandidates = @(
+  (Join-Path $env:APPDATA 'Antigravity\DevToolsActivePort'),
+  (Join-Path $env:APPDATA 'Antigravity IDE\DevToolsActivePort')
+)
+foreach ($PortFile in $PortCandidates) {
+  if (Test-Path $PortFile) {
+    $firstLine = (Get-Content -Path $PortFile -Encoding UTF8 -ErrorAction SilentlyContinue | Select-Object -First 1)
+    if ($firstLine -and $firstLine.Trim() -match '^\d+$') {
+      $ActivePort = [int]$firstLine.Trim()
+      break
+    }
   }
 }
 
@@ -88,7 +104,7 @@ if ($Json) {
 } else {
   Write-Output "DevToolsActivePort: $(if ($ActivePort) { $ActivePort } else { 'Not active' })"
   if ($Results.Count -eq 0) {
-    Write-Output 'No Antigravity.lnk shortcuts found.'
+    Write-Output 'No Antigravity.exe shortcuts found.'
   } else {
     foreach ($r in $Results) {
       $statusTag = if ($r.enabled) { '[ENABLED]' } else { '[DISABLED]' }

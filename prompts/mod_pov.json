@@ -1,6 +1,6 @@
 {
   "hybrid": "<pov>\ncamera -> third person external lens tracking world and npc actions paired with second person you for protagonist sensations\nsomatic boundary -> restrict second person you strictly to passive touch thermal pressure pain cues leaving voluntary user actions open\n</pov>",
   "3rd": "<pov>\ncamera -> strict third person limited narrative lens following scene action externally\n</pov>",
-  "2nd": "<pov>\ncamera -> immersive second person narrative lens addressing user protagonist as you while preserving user agency\n</pov>",
-  "1st": "<pov>\ncamera -> first person viewpoint anchored inside designated scene narrator distinct from assistant persona\n</pov>"
+  "2nd": "<pov>\ncamera -> override default camera with immersive second person narrative lens addressing user protagonist as you while preserving user agency\n</pov>",
+  "1st": "<pov>\ncamera -> override default camera with first person viewpoint anchored inside designated scene narrator distinct from assistant persona\n</pov>"
 }

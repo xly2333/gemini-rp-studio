@@ -1,13 +1,5 @@
 import { createHash } from 'node:crypto';
-import {
-  existsSync,
-  mkdirSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import {
   BANNED_ADVERSARIAL_PHRASES,
@@ -24,12 +16,14 @@ import {
   getStatePaths,
   isCodeWorkspace,
   loadSessions,
+  readJsonFileSafe,
   resolveDataDir,
   sanitizeConvId,
   saveSessions,
   updateSessionRecord,
   withFileLock,
   writeJsonAtomic,
+  writeTextAtomic,
 } from './state_io.mjs';
 
 export {
@@ -44,6 +38,7 @@ export {
   getStatePaths,
   isCodeWorkspace,
   loadSessions,
+  readJsonFileSafe,
   resolveDataDir,
   sanitizeConvId,
   saveSessions,
@@ -51,6 +46,7 @@ export {
   validatePromptSyntax,
   withFileLock,
   writeJsonAtomic,
+  writeTextAtomic,
 };
 
 export const VALID_PROFILES = ['tech', 'rp_lite', 'rp_full'];
@@ -202,12 +198,7 @@ export function normalizeState(raw = {}) {
 
 export function loadState(env = process.env) {
   const { stateFile } = getStatePaths(env);
-  try {
-    if (!existsSync(stateFile)) return normalizeState(DEFAULT_STATE);
-    return normalizeState(JSON.parse(readFileSync(stateFile, 'utf8')));
-  } catch {
-    return normalizeState(DEFAULT_STATE);
-  }
+  return normalizeState(readJsonFileSafe(stateFile, () => DEFAULT_STATE));
 }
 
 export function saveState(partialOrUpdater, env = process.env) {
@@ -279,15 +270,14 @@ export function saveCustomPrompt(filename, content, env = process.env) {
   const clean = String(content ?? '').replace(/\r\n/g, '\n').trim();
   const { customPromptsDir } = getStatePaths(env);
   const targetPath = path.join(customPromptsDir, filename);
-  if (clean === builtinClean) {
-    if (existsSync(targetPath)) rmSync(targetPath, { force: true });
-    return { customized: false, validation: check };
-  }
-  mkdirSync(customPromptsDir, { recursive: true });
-  const tmp = `${targetPath}.${process.pid}.${Date.now()}.tmp`;
-  writeFileSync(tmp, `${clean}\n`, 'utf8');
-  renameSync(tmp, targetPath);
-  return { customized: true, validation: check };
+  return withFileLock(targetPath, () => {
+    if (clean === builtinClean) {
+      if (existsSync(targetPath)) rmSync(targetPath, { force: true });
+      return { customized: false, validation: check };
+    }
+    writeTextAtomic(targetPath, `${clean}\n`);
+    return { customized: true, validation: check };
+  });
 }
 
 export function resetCustomPrompts(filename = '', env = process.env) {

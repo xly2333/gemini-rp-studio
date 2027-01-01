@@ -21,6 +21,7 @@ import { buildClientCleanerScript } from '../sidecars/panel/cdp_cleaner.mjs';
 
 const PATCH_MARKER_START = '/* __RP_STUDIO_ASAR_PATCH_START__ */';
 const PATCH_MARKER_END = '/* __RP_STUDIO_ASAR_PATCH_END__ */';
+const PINNED_ASAR_PKG = '@electron/asar@3.2.18';
 
 function resolveAsarPath() {
   if (process.env.ANTIGRAVITY_ASAR_PATH) {
@@ -30,12 +31,70 @@ function resolveAsarPath() {
   return path.join(localAppData, 'Programs', 'Antigravity', 'resources', 'app.asar');
 }
 
+function findNpxCliScript() {
+  const nodeDir = path.dirname(process.execPath);
+  const candidates = [
+    path.join(nodeDir, 'node_modules', 'npm', 'bin', 'npx-cli.js'),
+    path.resolve(nodeDir, '..', 'lib', 'node_modules', 'npm', 'bin', 'npx-cli.js'),
+  ];
+  for (const c of candidates) {
+    if (existsSync(c)) return c;
+  }
+  return '';
+}
+
+function findLocalAsarBin() {
+  const candidates = [
+    path.join(process.cwd(), 'node_modules', '@electron', 'asar', 'bin', 'asar.js'),
+    path.join(path.dirname(process.execPath), 'node_modules', '@electron', 'asar', 'bin', 'asar.js'),
+  ];
+  for (const c of candidates) {
+    if (existsSync(c)) return c;
+  }
+  return '';
+}
+
 function runAsarCli(args) {
-  const npxCmd = process.platform === 'win32' ? 'npx.cmd' : 'npx';
+  const localBin = findLocalAsarBin();
+  if (localBin) {
+    execFileSync(process.execPath, [localBin, ...args], { stdio: 'inherit' });
+    return;
+  }
+
+  const npxCli = findNpxCliScript();
+  if (npxCli) {
+    try {
+      execFileSync(process.execPath, [npxCli, '--no-install', PINNED_ASAR_PKG, ...args], {
+        stdio: 'inherit',
+      });
+      return;
+    } catch {
+      execFileSync(process.execPath, [npxCli, '-y', PINNED_ASAR_PKG, ...args], {
+        stdio: 'inherit',
+      });
+      return;
+    }
+  }
+
+  if (process.platform === 'win32') {
+    throw new Error(
+      `未找到本地 @electron/asar 或 npx-cli.js；请先安装 ${PINNED_ASAR_PKG}（npm i -g ${PINNED_ASAR_PKG}）`
+    );
+  }
   try {
-    execFileSync(npxCmd, ['--no-install', '@electron/asar', ...args], { stdio: 'inherit' });
+    execFileSync('npx', ['--no-install', PINNED_ASAR_PKG, ...args], { stdio: 'inherit' });
   } catch {
-    execFileSync(npxCmd, ['-y', '@electron/asar', ...args], { stdio: 'inherit' });
+    execFileSync('npx', ['-y', PINNED_ASAR_PKG, ...args], { stdio: 'inherit' });
+  }
+}
+
+function atomicCopyFile(srcPath, dstPath) {
+  const tmpPath = `${dstPath}.${process.pid}.${Date.now()}.tmp`;
+  try {
+    copyFileSync(srcPath, tmpPath);
+    renameSync(tmpPath, dstPath);
+  } finally {
+    rmSync(tmpPath, { force: true });
   }
 }
 
@@ -65,9 +124,7 @@ function main() {
       console.error(`[RP Studio] 备份文件异常过小，已中止恢复: ${bakPath}`);
       process.exit(1);
     }
-    const tmpRestore = `${asarPath}.${process.pid}.restore.tmp`;
-    copyFileSync(bakPath, tmpRestore);
-    renameSync(tmpRestore, asarPath);
+    atomicCopyFile(bakPath, asarPath);
     console.log('[RP Studio] 已从备份原子恢复原始 app.asar（需先关闭 Antigravity 再执行）。');
     return;
   }
@@ -87,7 +144,7 @@ function main() {
       '  if (_electron && _electron.app) {',
       '    _electron.app.on("web-contents-created", (_ev, contents) => {',
       '      contents.on("dom-ready", () => {',
-      '        const url = String(contents.getURL() || "");',
+      '        const url = String(contents.getURL() || "").toLowerCase();',
       '        if (!url || url === "about:blank" || url.startsWith("data:") || url.startsWith("plugin://") || url.startsWith("devtools://") || url.startsWith("chrome-devtools://")) return;',
       `        contents.executeJavaScript(${JSON.stringify(clientJs)}).catch(() => {});`,
       '      });',
@@ -98,11 +155,6 @@ function main() {
       '',
     ].join('\n');
 
-    if (!existsSync(bakPath)) {
-      copyFileSync(asarPath, bakPath);
-      console.log(`[RP Studio] 已创建原始备份: ${bakPath}`);
-    }
-
     const workDir = mkdtempSync(path.join(tmpdir(), 'rp-studio-asar-'));
     const stagedAsar = `${asarPath}.${process.pid}.staged.tmp`;
     try {
@@ -112,6 +164,12 @@ function main() {
         throw new Error('解包后未找到入口文件 dist/main.js');
       }
       let src = readFileSync(mainJsPath, 'utf8');
+      const alreadyPatched = src.includes(PATCH_MARKER_START);
+      // 仅当当前 app.asar 为未打补丁的官方版本时原子刷新备份，防止宿主升级后旧备份毁坏新版
+      if (!alreadyPatched) {
+        atomicCopyFile(asarPath, bakPath);
+        console.log(`[RP Studio] 已原子创建/刷新原始备份: ${bakPath}`);
+      }
       const startIdx = src.indexOf(PATCH_MARKER_START);
       const endIdx = src.indexOf(PATCH_MARKER_END);
       if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {

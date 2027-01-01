@@ -87,6 +87,19 @@ export function toPosixPath(p) {
   return String(p || '').replace(/\\/g, '/');
 }
 
+export function normalizePathKey(p) {
+  const raw = toPosixPath(String(p || '').trim());
+  if (!raw) return '';
+  if (/^[A-Za-z]:\//.test(raw)) {
+    let norm = toPosixPath(path.win32.normalize(raw));
+    if (norm.length > 3) norm = norm.replace(/\/+$/, '');
+    return norm.toLowerCase();
+  }
+  let norm = path.posix.normalize(raw);
+  if (norm.length > 1) norm = norm.replace(/\/+$/, '');
+  return process.platform === 'win32' ? norm.toLowerCase() : norm;
+}
+
 export function resolveGeminiDir(env = process.env) {
   if (env.RP_STUDIO_GEMINI_DIR && String(env.RP_STUDIO_GEMINI_DIR).trim()) {
     return path.resolve(String(env.RP_STUDIO_GEMINI_DIR).trim());
@@ -153,6 +166,21 @@ export function countMcpSchemaTools(geminiDir, serverName) {
   return files.length;
 }
 
+function parseYamlInlineScalar(raw) {
+  const t = String(raw || '').trim();
+  if (t.startsWith('"') && t.endsWith('"') && t.length >= 2) {
+    try {
+      return JSON.parse(t);
+    } catch {
+      return t.slice(1, -1);
+    }
+  }
+  if (t.startsWith("'") && t.endsWith("'") && t.length >= 2) {
+    return t.slice(1, -1).replace(/''/g, "'");
+  }
+  return t;
+}
+
 export function readSkillMeta(skillMdPath) {
   try {
     const raw = readFileSync(skillMdPath, 'utf8');
@@ -164,40 +192,44 @@ export function readSkillMeta(skillMdPath) {
 
     let name = '';
     let fullDesc = '';
+    let hasDesc = false;
 
     for (let i = 0; i < lines.length; i += 1) {
       const line = lines[i];
       const nameMatch = line.match(/^name:\s*(.+)$/);
       if (nameMatch && !name) {
-        name = nameMatch[1].trim().replace(/^['"]|['"]$/g, '');
+        name = String(parseYamlInlineScalar(nameMatch[1])).trim();
         continue;
       }
 
       const descMatch = line.match(/^description:\s*(.*)$/);
-      if (!descMatch) continue;
+      if (!descMatch || hasDesc) continue;
+      hasDesc = true;
 
       const rest = descMatch[1].trim();
-      const blockScalarMatch = rest.match(/^([>|])([-+]?)$/);
+      const blockScalarMatch = rest.match(/^([>|])(?:([-+])([1-9])?|([1-9])([-+])?)?(?:\s+#.*)?$/);
       if (blockScalarMatch) {
         const style = blockScalarMatch[1];
-        const chomp = blockScalarMatch[2] || '';
+        const chomp = blockScalarMatch[2] || blockScalarMatch[5] || '';
+        const explicitIndent = Number(blockScalarMatch[3] || blockScalarMatch[4] || 0);
         const collected = [];
-        let baseIndent = -1;
+        let baseIndent = explicitIndent > 0 ? explicitIndent : -1;
+        let lastIdx = i;
 
         for (let j = i + 1; j < lines.length; j += 1) {
           const nextLine = lines[j];
-          if (/^[A-Za-z0-9_-]+\s*:/.test(nextLine) && !/^\s+/.test(nextLine)) {
-            break;
-          }
           if (nextLine.trim() === '') {
             collected.push('');
+            lastIdx = j;
             continue;
           }
           const indentMatch = nextLine.match(/^(\s+)/);
           const indent = indentMatch ? indentMatch[1].length : 0;
+          if (indent <= 0) break;
           if (baseIndent === -1) baseIndent = indent;
           if (indent < baseIndent) break;
           collected.push(nextLine.slice(baseIndent));
+          lastIdx = j;
         }
 
         if (chomp !== '+') {
@@ -207,7 +239,7 @@ export function readSkillMeta(skillMdPath) {
         }
 
         if (style === '|') {
-          fullDesc = collected.join('\n').trim();
+          fullDesc = collected.join('\n').replace(/^\n+/, '').replace(/\n+$/, '');
         } else {
           const folded = [];
           let paragraph = [];
@@ -233,22 +265,32 @@ export function readSkillMeta(skillMdPath) {
           }
           fullDesc = folded.join('\n').replace(/\n{3,}/g, '\n\n').trim();
         }
-        break;
+        i = lastIdx;
+        continue;
       }
 
       if (
         (rest.startsWith('"') && rest.endsWith('"') && rest.length >= 2) ||
         (rest.startsWith("'") && rest.endsWith("'") && rest.length >= 2)
       ) {
-        try {
-          fullDesc = rest.startsWith('"') ? JSON.parse(rest) : rest.slice(1, -1);
-        } catch {
-          fullDesc = rest.slice(1, -1);
-        }
-      } else {
-        fullDesc = rest;
+        fullDesc = String(parseYamlInlineScalar(rest));
+        continue;
       }
-      break;
+
+      const parts = rest ? [rest] : [];
+      let lastIdx = i;
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const nextLine = lines[j];
+        if (nextLine.trim() === '') {
+          lastIdx = j;
+          continue;
+        }
+        if (!/^\s+/.test(nextLine)) break;
+        parts.push(nextLine.trim());
+        lastIdx = j;
+      }
+      fullDesc = parts.join(' ').trim();
+      i = lastIdx;
     }
 
     return {

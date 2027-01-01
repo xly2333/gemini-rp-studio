@@ -29,10 +29,22 @@
     return node;
   }
 
+  function normalizePathKey(p) {
+    let s = String(p || '').trim().replace(/\\/g, '/');
+    if (!s) return '';
+    s = s.replace(/\/+/g, '/');
+    if (/^[A-Za-z]:\//.test(s)) {
+      if (s.length > 3) s = s.replace(/\/+$/, '');
+      return s.toLowerCase();
+    }
+    if (s.length > 1) s = s.replace(/\/+$/, '');
+    return s;
+  }
+
   function estTokensLocal(text) {
-    const s = String(text || '');
+    const s = String(text || '').trim();
     if (!s) return 0;
-    const cjk = (s.match(/[\u3400-\u9fff\uf900-\ufaff]/g) || []).length;
+    const cjk = (s.match(/[\u3400-\u9FFF\uF900-\uFAFF\u3000-\u303F\uFF00-\uFFEF]/g) || []).length;
     return Math.ceil(cjk / 1.5 + (s.length - cjk) / 4);
   }
 
@@ -66,8 +78,8 @@
 
     const rules = Array.isArray(inv.rules) ? inv.rules : [];
     const skills = Array.isArray(inv.skills) ? inv.skills : [];
-    const ruleMap = new Map(rules.map((r) => [r.path, r]));
-    const skillMap = new Map(skills.map((sk) => [sk.path, sk]));
+    const ruleMap = new Map(rules.map((r) => [normalizePathKey(r.path), r]));
+    const skillMap = new Map(skills.map((sk) => [normalizePathKey(sk.path), sk]));
     let extra = 0;
     if (d.inheritCustomizations) {
       extra += rules.filter((r) => r.activeByDefault).reduce((s, x) => s + (Number(x.estTokens) || 0), 0);
@@ -75,12 +87,20 @@
         skills.filter((sk) => sk.activeByDefault).reduce((s, x) => s + (Number(x.estTokens) || 0), 0) +
         (Number(inv.builtinSkillCount) || 0) * 75;
     }
-    for (const p of new Set(d.rules || [])) {
-      const r = ruleMap.get(p);
+    const seenRules = new Set();
+    for (const p of Array.isArray(d.rules) ? d.rules : []) {
+      const key = normalizePathKey(p);
+      if (!key || seenRules.has(key)) continue;
+      seenRules.add(key);
+      const r = ruleMap.get(key);
       if (!(d.inheritCustomizations && r?.activeByDefault)) extra += r ? Number(r.estTokens) || 0 : 180;
     }
-    for (const p of new Set(d.skills || [])) {
-      const sk = skillMap.get(p);
+    const seenSkills = new Set();
+    for (const p of Array.isArray(d.skills) ? d.skills : []) {
+      const key = normalizePathKey(p);
+      if (!key || seenSkills.has(key)) continue;
+      seenSkills.add(key);
+      const sk = skillMap.get(key);
       if (!(d.inheritCustomizations && sk?.activeByDefault)) extra += sk ? Number(sk.estTokens) || 0 : 60;
     }
     if ((d.hooks || []).length > 0) {
@@ -288,6 +308,7 @@
   }
 
   function mkCheckGrid(items, selectedArr, disabled, onToggle) {
+    const selectedKeys = new Set((selectedArr || []).map((v) => normalizePathKey(v)));
     return h(
       'div',
       { className: 'as-check-list' },
@@ -295,7 +316,7 @@
         h('label', { className: 'as-check-item' }, [
           h('input', {
             type: 'checkbox',
-            checked: selectedArr.includes(it.value),
+            checked: selectedKeys.has(normalizePathKey(it.value)),
             disabled: Boolean(disabled),
             onChange: (ev) => onToggle(it.value, ev.target.checked),
           }),
@@ -344,6 +365,7 @@
 
   window.__rpStudioAgentInv = {
     h,
+    normalizePathKey,
     estTokensLocal,
     computeDraftBudget,
     buildBudgetBar,

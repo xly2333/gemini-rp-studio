@@ -34,8 +34,7 @@ import {
   saveEffectiveState,
   setScopeMode,
 } from '../../scripts/session_scope.mjs';
-import { listStudioAgents } from '../../scripts/agent_factory.mjs';
-import { registerAgentRoutes } from './agent_api.mjs';
+import { getCachedLaunchableAgents, registerAgentRoutes } from './agent_api.mjs';
 import { CdpCleanerDaemon } from './cdp_cleaner.mjs';
 import {
   isTrustedSidecarRequest,
@@ -81,6 +80,20 @@ function jsonResponse(payload, status = 200) {
   });
 }
 
+function safeParseBody(raw) {
+  try {
+    return { ok: true, payload: parseBody(raw) };
+  } catch (err) {
+    return {
+      ok: false,
+      response: jsonResponse(
+        { ok: false, error: err?.message || '请求载荷解析失败' },
+        err?.status === 413 ? 413 : 400
+      ),
+    };
+  }
+}
+
 function getDefaultConvId() {
   return sanitizeConvId(app?.config?.conversationId, '');
 }
@@ -119,7 +132,7 @@ function buildStateSnapshot(convId = '', stateOverride = null) {
     cdp: cdpDaemon.getStatus(),
     radar: radarEngine.getSnapshot(cleanConv),
     radarKey: getRadarKeyStatus(),
-    launchableAgents: listStudioAgents(process.env).launchable,
+    launchableAgents: getCachedLaunchableAgents(process.env),
     dataDir: paths.dataDir,
     platform: process.platform,
   };
@@ -129,10 +142,15 @@ async function runShortcutHelper(mode = 'status') {
   if (process.platform !== 'win32') {
     return { supported: false, message: '快捷方式脚本仅适用于 Windows 平台' };
   }
-  if (shortcutInFlight) {
-    return shortcutInFlight;
+  while (shortcutInFlight) {
+    if (mode === 'status' && shortcutInFlight.mode === 'status') {
+      return shortcutInFlight.promise;
+    }
+    try {
+      await shortcutInFlight.promise;
+    } catch {}
   }
-  shortcutInFlight = (async () => {
+  const promise = (async () => {
     const scriptPath = path.join(PLUGIN_ROOT, 'scripts', 'enable_cdp_shortcut.ps1');
     const psArgs = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath, '-Json'];
     if (mode === 'status') psArgs.push('-StatusOnly');
@@ -152,10 +170,16 @@ async function runShortcutHelper(mode = 'status') {
       supported: true,
       ...JSON.parse(jsonLine),
     };
-  })().finally(() => {
-    shortcutInFlight = null;
-  });
-  return shortcutInFlight;
+  })();
+  const entry = { mode, promise };
+  shortcutInFlight = entry;
+  try {
+    return await promise;
+  } finally {
+    if (shortcutInFlight === entry) {
+      shortcutInFlight = null;
+    }
+  }
 }
 
 for (const [route, file, type] of [
@@ -165,6 +189,7 @@ for (const [route, file, type] of [
   ['/radar_ui.js', 'radar_ui.js', 'application/javascript; charset=utf-8'],
   ['/workbench_ui.js', 'workbench_ui.js', 'application/javascript; charset=utf-8'],
   ['/agent_inventory_ui.js', 'agent_inventory_ui.js', 'application/javascript; charset=utf-8'],
+  ['/agent_form_ui.js', 'agent_form_ui.js', 'application/javascript; charset=utf-8'],
   ['/agent_studio_ui.js', 'agent_studio_ui.js', 'application/javascript; charset=utf-8'],
   ['/app.js', 'app.js', 'application/javascript; charset=utf-8'],
 ]) {
@@ -177,17 +202,17 @@ app.api(
     if (!isTrustedSidecarRequest(req)) {
       return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
     }
-    const convId = resolveRequestConvId(req, parseBody(data));
+    const parsed = safeParseBody(data);
+    if (!parsed.ok) return parsed.response;
+    const convId = resolveRequestConvId(req, parsed.payload);
     const state = loadEffectiveState(convId);
     if (cdpDaemon.getStatus().portStatus === 'idle') {
-      void cdpDaemon.syncNow(
-        state.delimiter,
-        state.cdpCleanerEnabled,
-        state.uiDecoratorEnabled
-      );
+      void cdpDaemon
+        .syncNow(state.delimiter, state.cdpCleanerEnabled, state.uiDecoratorEnabled)
+        .catch(() => {});
     }
     if (radarEngine.getSnapshot(convId).updatedAt === 0) {
-      void radarEngine.refreshLive(convId);
+      void radarEngine.refreshLive(convId).catch(() => {});
     }
     return jsonResponse(buildStateSnapshot(convId, state));
   },
@@ -200,8 +225,10 @@ app.api(
     if (!isTrustedSidecarRequest(req)) {
       return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
     }
+    const parsed = safeParseBody(body);
+    if (!parsed.ok) return parsed.response;
     try {
-      const payload = parseBody(body);
+      const payload = parsed.payload;
       const convId = resolveRequestConvId(req, payload);
       const { conversationId: _ignoredConv, ...patch } = payload;
       if (patch.delimiter !== undefined && !isValidDelimiter(patch.delimiter)) {
@@ -215,6 +242,7 @@ app.api(
       }
       const prev = loadEffectiveState(convId);
       const next = saveEffectiveState(convId, patch);
+      let synced = false;
       if (
         prev.delimiter !== next.delimiter ||
         prev.cdpCleanerEnabled !== next.cdpCleanerEnabled ||
@@ -225,10 +253,14 @@ app.api(
           next.cdpCleanerEnabled,
           next.uiDecoratorEnabled
         );
+        synced = true;
       }
-      return jsonResponse(buildStateSnapshot(convId, next));
+      return jsonResponse(buildStateSnapshot(convId, synced ? null : next));
     } catch (err) {
-      return jsonResponse({ ok: false, error: err?.message || '状态保存失败' }, 400);
+      return jsonResponse(
+        { ok: false, error: err?.message || '状态保存失败' },
+        err?.status === 413 ? 413 : 400
+      );
     }
   },
   'POST'
@@ -240,8 +272,10 @@ app.api(
     if (!isTrustedSidecarRequest(req)) {
       return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
     }
+    const parsed = safeParseBody(body);
+    if (!parsed.ok) return parsed.response;
     try {
-      const payload = parseBody(body);
+      const payload = parsed.payload;
       const convId = resolveRequestConvId(req, payload);
       const nextMode = String(payload.scopeMode || '').trim().toLowerCase();
       if (!VALID_SCOPE_MODES.includes(nextMode)) {
@@ -249,9 +283,12 @@ app.api(
       }
       const next = setScopeMode(nextMode, convId);
       await cdpDaemon.syncNow(next.delimiter, next.cdpCleanerEnabled, next.uiDecoratorEnabled);
-      return jsonResponse(buildStateSnapshot(convId, next));
+      return jsonResponse(buildStateSnapshot(convId, null));
     } catch (err) {
-      return jsonResponse({ ok: false, error: err?.message || '作用域切换失败' }, 400);
+      return jsonResponse(
+        { ok: false, error: err?.message || '作用域切换失败' },
+        err?.status === 413 ? 413 : 400
+      );
     }
   },
   'POST'
@@ -263,13 +300,21 @@ app.api(
     if (!isTrustedSidecarRequest(req)) {
       return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
     }
-    const payload = parseBody(body);
-    const convId = resolveRequestConvId(req, payload);
-    const next = saveEffectiveState(convId, (curr) => ({
-      ...curr,
-      forceReanchorSeq: Number(curr.forceReanchorSeq || 0) + 1,
-    }));
-    return jsonResponse(buildStateSnapshot(convId, next));
+    const parsed = safeParseBody(body);
+    if (!parsed.ok) return parsed.response;
+    try {
+      const convId = resolveRequestConvId(req, parsed.payload);
+      const next = saveEffectiveState(convId, (curr) => ({
+        ...curr,
+        forceReanchorSeq: Number(curr.forceReanchorSeq || 0) + 1,
+      }));
+      return jsonResponse(buildStateSnapshot(convId, next));
+    } catch (err) {
+      return jsonResponse(
+        { ok: false, error: err?.message || '强制重锚失败' },
+        err?.status === 413 ? 413 : 400
+      );
+    }
   },
   'POST'
 );
@@ -291,8 +336,10 @@ app.api(
     if (!isTrustedSidecarRequest(req)) {
       return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
     }
+    const parsed = safeParseBody(body);
+    if (!parsed.ok) return parsed.response;
     try {
-      const payload = parseBody(body);
+      const payload = parsed.payload;
       const convId = resolveRequestConvId(req, payload);
       const action = String(payload.action || 'save').toLowerCase();
       let validation = null;
@@ -316,7 +363,10 @@ app.api(
         snapshot: buildStateSnapshot(convId),
       });
     } catch (err) {
-      return jsonResponse({ ok: false, error: err?.message || '词库更新失败' }, 400);
+      return jsonResponse(
+        { ok: false, error: err?.message || '词库更新失败' },
+        err?.status === 413 ? 413 : 400
+      );
     }
   },
   'POST'
@@ -328,8 +378,10 @@ app.api(
     if (!isTrustedSidecarRequest(req)) {
       return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
     }
+    const parsed = safeParseBody(body);
+    if (!parsed.ok) return parsed.response;
     try {
-      const payload = parseBody(body);
+      const payload = parsed.payload;
       const convId = resolveRequestConvId(req, payload);
       saveLoreEntry(convId, {
         text: payload.text,
@@ -337,7 +389,10 @@ app.api(
       });
       return jsonResponse(buildStateSnapshot(convId));
     } catch (err) {
-      return jsonResponse({ ok: false, error: err?.message || '设定便签保存失败' }, 400);
+      return jsonResponse(
+        { ok: false, error: err?.message || '设定便签保存失败' },
+        err?.status === 413 ? 413 : 400
+      );
     }
   },
   'POST'
@@ -349,8 +404,10 @@ app.api(
     if (!isTrustedSidecarRequest(req)) {
       return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
     }
+    const parsed = safeParseBody(body);
+    if (!parsed.ok) return parsed.response;
     try {
-      const payload = parseBody(body);
+      const payload = parsed.payload;
       const convId = resolveRequestConvId(req, payload);
       const action = String(payload.action || 'export').toLowerCase();
       if (action === 'export') {
@@ -376,11 +433,14 @@ app.api(
           state.cdpCleanerEnabled,
           state.uiDecoratorEnabled
         );
-        return jsonResponse(buildStateSnapshot(convId, state));
+        return jsonResponse(buildStateSnapshot(convId, null));
       }
       return jsonResponse({ ok: false, error: `未知的预设操作: ${action}` }, 400);
     } catch (err) {
-      return jsonResponse({ ok: false, error: err?.message || '预设操作失败' }, 400);
+      return jsonResponse(
+        { ok: false, error: err?.message || '预设操作失败' },
+        err?.status === 413 ? 413 : 400
+      );
     }
   },
   'POST'
@@ -392,14 +452,23 @@ app.api(
     if (!isTrustedSidecarRequest(req)) {
       return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
     }
-    const convId = resolveRequestConvId(req, parseBody(body));
-    const state = loadEffectiveState(convId);
-    await cdpDaemon.syncNow(
-      state.delimiter,
-      state.cdpCleanerEnabled,
-      state.uiDecoratorEnabled
-    );
-    return jsonResponse(buildStateSnapshot(convId, state));
+    const parsed = safeParseBody(body);
+    if (!parsed.ok) return parsed.response;
+    try {
+      const convId = resolveRequestConvId(req, parsed.payload);
+      const state = loadEffectiveState(convId);
+      await cdpDaemon.syncNow(
+        state.delimiter,
+        state.cdpCleanerEnabled,
+        state.uiDecoratorEnabled
+      );
+      return jsonResponse(buildStateSnapshot(convId, null));
+    } catch (err) {
+      return jsonResponse(
+        { ok: false, error: err?.message || 'CDP 同步失败' },
+        err?.status === 413 ? 413 : 400
+      );
+    }
   },
   'POST'
 );
@@ -418,8 +487,10 @@ app.api(
     if (!isTrustedSidecarRequest(req)) {
       return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
     }
+    const parsed = safeParseBody(body);
+    if (!parsed.ok) return parsed.response;
     try {
-      const payload = parseBody(body);
+      const payload = parsed.payload;
       const mode = ['enable', 'undo', 'status'].includes(payload.mode) ? payload.mode : 'status';
       const result = await runShortcutHelper(mode);
       return jsonResponse({ ok: true, result });
@@ -436,10 +507,11 @@ app.api(
     if (!isTrustedSidecarRequest(req)) {
       return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
     }
+    const parsed = safeParseBody(body);
+    if (!parsed.ok) return parsed.response;
     try {
-      const payload = parseBody(body);
-      const convId = resolveRequestConvId(req, payload);
-      await radarEngine.refreshLive(convId);
+      const convId = resolveRequestConvId(req, parsed.payload);
+      await radarEngine.refreshLive(convId, { force: true });
       return jsonResponse(buildStateSnapshot(convId));
     } catch (err) {
       return jsonResponse({ ok: false, error: err?.message || '雷达扫描失败' }, 500);
@@ -454,14 +526,22 @@ app.api(
     if (!isTrustedSidecarRequest(req)) {
       return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
     }
+    const parsed = safeParseBody(body);
+    if (!parsed.ok) return parsed.response;
     try {
-      const payload = parseBody(body);
+      const payload = parsed.payload;
+      if (typeof payload.apiKey !== 'string') {
+        return jsonResponse({ ok: false, error: '缺少 apiKey 字段' }, 400);
+      }
       const convId = resolveRequestConvId(req, payload);
-      saveRadarApiKey(payload.apiKey ?? '');
-      await radarEngine.refreshLive(convId);
+      saveRadarApiKey(payload.apiKey);
+      await radarEngine.refreshLive(convId, { force: true });
       return jsonResponse(buildStateSnapshot(convId));
     } catch (err) {
-      return jsonResponse({ ok: false, error: err?.message || 'API Key 保存失败' }, 400);
+      return jsonResponse(
+        { ok: false, error: err?.message || 'API Key 保存失败' },
+        err?.status === 413 ? 413 : 400
+      );
     }
   },
   'POST'
@@ -473,8 +553,10 @@ app.api(
     if (!isTrustedSidecarRequest(req)) {
       return jsonResponse({ ok: false, error: 'Forbidden cross-origin request' }, 403);
     }
+    const parsed = safeParseBody(body);
+    if (!parsed.ok) return parsed.response;
     try {
-      const payload = parseBody(body);
+      const payload = parsed.payload;
       const reqConv = resolveRequestConvId(req, payload);
       const snap = radarEngine.getSnapshot(reqConv);
       const targetConv = reqConv || sanitizeConvId(snap.conversationId, '');
@@ -488,7 +570,10 @@ app.api(
       }
       const next = saveEffectiveState(targetConv, (s) => plan.applyPatch(s));
       await cdpDaemon.syncNow(next.delimiter, next.cdpCleanerEnabled, next.uiDecoratorEnabled);
-      return jsonResponse(buildStateSnapshot(targetConv, next));
+      if (typeof radarEngine.markMitigated === 'function') {
+        radarEngine.markMitigated(targetConv, snap.stepIdx, snap.signal, plan.actionSummary);
+      }
+      return jsonResponse(buildStateSnapshot(targetConv, null));
     } catch (err) {
       return jsonResponse({ ok: false, error: err?.message || '对冲执行失败' }, 500);
     }
@@ -500,7 +585,7 @@ cdpDaemon.start();
 const radarTimer = setInterval(() => {
   const ps = cdpDaemon.getStatus().portStatus;
   if (ps === 'active' || ps === 'paused') {
-    void radarEngine.refreshLive('');
+    void radarEngine.refreshLive('').catch(() => {});
   }
 }, 4000);
 radarTimer.unref?.();

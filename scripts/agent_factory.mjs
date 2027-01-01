@@ -7,20 +7,21 @@
  * 3. MCP 的 env / headers 仅在后端本地从原始 mcp_config.json 读取装配，绝不经前端传递或回显。
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import {
-  buildAttachedContextBlock,
   expandAgentPath,
-  formatManagedRulesComment,
-  MANAGED_RULES_PREFIX,
-  parseManagedRulesComment,
-  pushYamlStringList,
+  normalizePathKey,
   stripAttachedContextBlock,
-  toAgentFrontmatterPath,
   writeTextAtomic,
-  yamlScalar,
 } from './agent_context_attach.mjs';
+import {
+  MANAGED_MARKER,
+  hasFrontmatterManagedMarker,
+  parseAgentMarkdown,
+  redactMcpEntry,
+  renderAgentMarkdown,
+} from './agent_markdown.mjs';
 import {
   BUILTIN_TOOL_CATALOG,
   collectContextInventory,
@@ -28,7 +29,15 @@ import {
   estimateAgentContextBudget,
   resolveGlobalAgentsDir,
 } from './context_inventory.mjs';
-import { PLUGIN_ROOT, resolveDataDir, withFileLock, writeJsonAtomic } from './state_io.mjs';
+import {
+  PLUGIN_ROOT,
+  resolveDataDir,
+  sleepSyncMs,
+  withFileLock,
+  writeJsonAtomic,
+} from './state_io.mjs';
+
+export { MANAGED_MARKER, hasFrontmatterManagedMarker, parseAgentMarkdown, renderAgentMarkdown };
 
 export const AGENT_NAME_RE = /^[a-z0-9][a-z0-9_-]{1,31}$/;
 export const BUILTIN_RP_AGENTS = ['rp-pure', 'rp-worldbook'];
@@ -43,9 +52,9 @@ export const RESERVED_AGENT_NAMES = new Set([
 ]);
 export const VALID_AGENT_MODELS = ['inherit', 'flash_lite', 'flash', 'pro'];
 export const VALID_LINKED_PROFILES = ['keep', 'tech', 'rp_lite', 'rp_full'];
-export const MANAGED_MARKER = '# managed-by: rp-studio-agent-factory';
 
 const VALID_TOOL_SET = new Set(BUILTIN_TOOL_CATALOG.map((t) => t.name));
+const TRANSIENT_FS_CODES = new Set(['EBUSY', 'EPERM', 'EACCES', 'EAGAIN', 'EMFILE', 'ENFILE']);
 
 function toPosix(p) {
   return String(p || '').replace(/\\/g, '/');
@@ -55,227 +64,79 @@ function getIndexPath(env = process.env) {
   return path.join(resolveDataDir(env), 'custom_agents.json');
 }
 
-function readJsonSafe(filePath, fallback = null) {
+function backupCorruptIndex(indexPath) {
   try {
-    if (!existsSync(filePath)) return fallback;
-    const raw = readFileSync(filePath, 'utf8');
-    const clean = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
-    return JSON.parse(clean);
+    renameSync(indexPath, `${indexPath}.corrupt.${Date.now()}.bak`);
   } catch {
-    return fallback;
+    // best-effort backup
   }
 }
 
-function loadManagedIndex(env = process.env) {
-  const raw = readJsonSafe(getIndexPath(env), null);
-  if (!raw || typeof raw !== 'object' || !raw.agents || typeof raw.agents !== 'object') {
-    return { version: 1, agents: {} };
+function loadManagedIndex(env = process.env, { allowTransientFallback = false } = {}) {
+  const indexPath = getIndexPath(env);
+  let raw = '';
+  let lastErr = null;
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    try {
+      raw = readFileSync(indexPath, 'utf8');
+      lastErr = null;
+      break;
+    } catch (err) {
+      if (err?.code === 'ENOENT') return { version: 1, agents: {} };
+      lastErr = err;
+      if (TRANSIENT_FS_CODES.has(err?.code)) {
+        sleepSyncMs(15 * (attempt + 1));
+        continue;
+      }
+      break;
+    }
   }
-  return { version: 1, agents: { ...raw.agents } };
+  if (lastErr) {
+    if (allowTransientFallback) return { version: 1, agents: {} };
+    throw lastErr;
+  }
+  try {
+    const clean = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
+    const parsed = JSON.parse(clean);
+    if (!parsed || typeof parsed !== 'object' || !parsed.agents || typeof parsed.agents !== 'object') {
+      backupCorruptIndex(indexPath);
+      return { version: 1, agents: {} };
+    }
+    return { version: 1, agents: { ...parsed.agents } };
+  } catch (err) {
+    if (err instanceof SyntaxError) {
+      backupCorruptIndex(indexPath);
+      return { version: 1, agents: {} };
+    }
+    throw err;
+  }
 }
 
 function saveManagedIndex(indexObj, env = process.env) {
   const indexPath = getIndexPath(env);
   mkdirSync(path.dirname(indexPath), { recursive: true });
-  writeJsonAtomic(
-    indexPath,
-    {
-      version: 1,
-      agents: indexObj.agents || {},
-    },
-    0o600
-  );
+  writeJsonAtomic(indexPath, { version: 1, agents: indexObj.agents || {} }, 0o600);
 }
 
-/**
- * 将规范化后的主代理配置渲染为严格合法的 Antigravity agents/*.md 文档。
- */
-export function renderAgentMarkdown(spec, resolvedMcpEntries = [], options = {}) {
-  const { agentsDir = '', env = process.env } = options || {};
-  const excludeDefaults = Boolean(spec.excludeDefaultComponents);
-
-  const serializedRules = (Array.isArray(spec.rules) ? spec.rules : [])
-    .map((p) => toAgentFrontmatterPath(p, { agentsDir, env }))
-    .filter(Boolean);
-  const serializedSkills = (Array.isArray(spec.skills) ? spec.skills : [])
-    .map((p) => toAgentFrontmatterPath(p, { agentsDir, env }))
-    .filter(Boolean);
-  const serializedHooks = (Array.isArray(spec.hooks) ? spec.hooks : [])
-    .map((p) => toAgentFrontmatterPath(p, { agentsDir, env }))
-    .filter(Boolean);
-
-  const lines = [
-    '---',
-    MANAGED_MARKER,
-    `name: ${yamlScalar(spec.name)}`,
-    `description: ${yamlScalar(spec.description)}`,
-    `mainAgent: ${spec.mainAgent !== false}`,
-    `subagent: ${Boolean(spec.subagent)}`,
-    `excludeDefaultComponents: ${excludeDefaults}`,
-    `inheritCustomizations: ${Boolean(spec.inheritCustomizations)}`,
-    `inheritMcp: ${Boolean(spec.inheritMcp)}`,
-  ];
-
-  if (excludeDefaults && serializedRules.length > 0) {
-    lines.push(formatManagedRulesComment(serializedRules));
+function buildAllowedPathMap(items) {
+  const map = new Map();
+  for (const item of Array.isArray(items) ? items : []) {
+    const canonical = toPosix(String(item?.path || '').trim());
+    if (!canonical) continue;
+    const key = normalizePathKey(canonical);
+    if (key && !map.has(key)) map.set(key, canonical);
   }
-
-  if (spec.model && spec.model !== 'inherit') {
-    lines.push(`model: ${yamlScalar(spec.model)}`);
-  }
-
-  pushYamlStringList(lines, 'tools', spec.tools, true);
-  if (!excludeDefaults) {
-    pushYamlStringList(lines, 'rules', serializedRules, false);
-  }
-  pushYamlStringList(lines, 'skills', serializedSkills, false);
-  pushYamlStringList(lines, 'hooks', serializedHooks, true);
-  pushYamlStringList(lines, 'plugins', spec.plugins, false);
-
-  if (Array.isArray(resolvedMcpEntries) && resolvedMcpEntries.length > 0) {
-    lines.push('mcpServers:');
-    for (const srv of resolvedMcpEntries) {
-      lines.push(`  - name: ${yamlScalar(srv.name)}`);
-      if (srv.command) {
-        lines.push(`    command: ${yamlScalar(srv.command)}`);
-      }
-      if (Array.isArray(srv.args) && srv.args.length > 0) {
-        lines.push('    args:');
-        for (const a of srv.args) {
-          lines.push(`      - ${yamlScalar(a)}`);
-        }
-      }
-      if (srv.env && typeof srv.env === 'object' && Object.keys(srv.env).length > 0) {
-        lines.push('    env:');
-        for (const [k, v] of Object.entries(srv.env)) {
-          lines.push(`      ${yamlScalar(k)}: ${yamlScalar(String(v))}`);
-        }
-      }
-      if (srv.url) {
-        lines.push(`    url: ${yamlScalar(srv.url)}`);
-      }
-      if (srv.headers && typeof srv.headers === 'object' && Object.keys(srv.headers).length > 0) {
-        lines.push('    headers:');
-        for (const [k, v] of Object.entries(srv.headers)) {
-          lines.push(`      ${yamlScalar(k)}: ${yamlScalar(String(v))}`);
-        }
-      }
-      lines.push('    disabled: false');
-    }
-  }
-
-  lines.push('---', '');
-  const cleanBody =
-    stripAttachedContextBlock(spec.body) ||
-    '# Custom Primary Agent\nRespond clearly according to the user request.';
-  lines.push(cleanBody);
-
-  if (excludeDefaults) {
-    const attached = buildAttachedContextBlock(spec, { agentsDir, env });
-    if (attached) {
-      lines.push('', attached);
-    }
-  }
-
-  return `${lines.join('\n')}\n`;
+  return map;
 }
 
-/**
- * 轻量解析 agents/*.md（用于内置模板只读展示与识别非托管外部代理）。
- */
-export function parseAgentMarkdown(rawText, fallbackName = '', options = {}) {
-  const { agentsDir = '', env = process.env } = options || {};
-  const norm = String(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const m = norm.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
-  const fmText = m ? m[1] : '';
-  const body = stripAttachedContextBlock(m ? m[2] : norm);
-
-  const parseScalar = (s) => {
-    const t = String(s || '').trim();
-    if (t === 'true') return true;
-    if (t === 'false') return false;
-    if ((t.startsWith('"') && t.endsWith('"')) || (t.startsWith("'") && t.endsWith("'"))) {
-      try {
-        return t.startsWith('"') ? JSON.parse(t) : t.slice(1, -1);
-      } catch {
-        return t.slice(1, -1);
-      }
-    }
-    return t;
+function toLaunchEntry(agent, source) {
+  return {
+    name: agent.name,
+    description: agent.description,
+    source,
+    linkedProfile: source === 'external' ? 'keep' : agent.linkedProfile,
+    estTokens: agent.budget.total,
   };
-
-  const out = {
-    name: fallbackName,
-    description: '',
-    mainAgent: true,
-    subagent: false,
-    excludeDefaultComponents: false,
-    inheritCustomizations: true,
-    inheritMcp: true,
-    model: 'inherit',
-    tools: [],
-    rules: [],
-    skills: [],
-    hooks: [],
-    plugins: [],
-    mcpServerIds: [],
-    managed: fmText.includes(MANAGED_MARKER),
-    body,
-  };
-
-  let curListKey = '';
-  for (const line of fmText.split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith(MANAGED_RULES_PREFIX) || trimmed.startsWith('#')) continue;
-    if (line.startsWith('  - ') && curListKey) {
-      if (curListKey === 'mcpServers') {
-        const nm = trimmed.match(/^- name:\s*(.+)$/);
-        if (nm) out.mcpServerIds.push(String(parseScalar(nm[1])));
-      } else if (Array.isArray(out[curListKey])) {
-        out[curListKey].push(String(parseScalar(trimmed.slice(2))));
-      }
-      continue;
-    }
-    if (line.startsWith(' ')) continue;
-    curListKey = '';
-    const kv = line.match(/^([A-Za-z0-9_]+):\s*(.*)$/);
-    if (!kv) continue;
-    const [, key, rawVal] = kv;
-    const val = rawVal.trim();
-    if (val === '[]') {
-      if (Array.isArray(out[key])) out[key] = [];
-      continue;
-    }
-    if (val === '') {
-      if (Array.isArray(out[key]) || key === 'mcpServers') curListKey = key;
-      continue;
-    }
-    if (key in out && !Array.isArray(out[key])) {
-      out[key] = parseScalar(val);
-    }
-  }
-
-  if (out.rules.length === 0) {
-    const managedRules = parseManagedRulesComment(fmText);
-    if (managedRules.length > 0) {
-      out.rules = managedRules;
-    }
-  }
-
-  const expandList = (list) =>
-    Array.from(
-      new Set(
-        (Array.isArray(list) ? list : [])
-          .map((p) => expandAgentPath(p, { agentsDir, env }))
-          .filter(Boolean)
-      )
-    );
-
-  out.rules = expandList(out.rules);
-  out.skills = expandList(out.skills);
-  out.hooks = expandList(out.hooks);
-
-  return out;
 }
 
 function readBuiltinTemplates(inventory) {
@@ -300,10 +161,7 @@ function readBuiltinTemplates(inventory) {
       source: 'builtin',
       filePath: toPosix(fp),
     };
-    templates.push({
-      ...draft,
-      budget: estimateAgentContextBudget(draft, inventory),
-    });
+    templates.push({ ...draft, budget: estimateAgentContextBudget(draft, inventory) });
   }
   return templates;
 }
@@ -349,20 +207,30 @@ function normalizeAgentInput(input, inventory, env = process.env) {
   );
 
   const agentsDir = resolveGlobalAgentsDir(env);
-  const sanitizePaths = (list) =>
-    Array.from(
-      new Set(
-        (Array.isArray(list) ? list : [])
-          .map((p) => toPosix(String(p || '').trim()))
-          .filter((p) => p.length > 0 && !p.includes('\n') && !p.includes('\r') && !p.includes('\0'))
-          .map((p) => expandAgentPath(p, { agentsDir, env }))
-          .filter(Boolean)
-      )
-    );
+  const allowedRules = buildAllowedPathMap(inventory.rules);
+  const allowedSkills = buildAllowedPathMap(inventory.skills);
+  const allowedHooks = buildAllowedPathMap(inventory.hooks);
 
-  const rules = sanitizePaths(input?.rules);
-  const skills = sanitizePaths(input?.skills);
-  const hooks = sanitizePaths(input?.hooks);
+  const sanitizeWhitelistedPaths = (list, allowedMap) => {
+    const seen = new Set();
+    const out = [];
+    for (const raw of Array.isArray(list) ? list : []) {
+      const s = toPosix(String(raw || '').trim());
+      if (!s || s.includes('\n') || s.includes('\r') || s.includes('\0')) continue;
+      const expanded = expandAgentPath(s, { agentsDir, env });
+      if (!expanded) continue;
+      const key = normalizePathKey(expanded);
+      const canonical = allowedMap.get(key);
+      if (!canonical || seen.has(key)) continue;
+      seen.add(key);
+      out.push(canonical);
+    }
+    return out;
+  };
+
+  const rules = sanitizeWhitelistedPaths(input?.rules, allowedRules);
+  const skills = sanitizeWhitelistedPaths(input?.skills, allowedSkills);
+  const hooks = sanitizeWhitelistedPaths(input?.hooks, allowedHooks);
   const validPlugins = new Set((inventory.plugins || []).map((p) => p.dirName));
   const plugins = Array.from(
     new Set(
@@ -399,11 +267,10 @@ export function listStudioAgents(env = process.env, inventoryOverride = null) {
   const inventory = inventoryOverride || collectContextInventory(env);
   const builtinTemplates = readBuiltinTemplates(inventory);
   const agentsDir = resolveGlobalAgentsDir(env);
-  const index = loadManagedIndex(env);
+  const index = loadManagedIndex(env, { allowTransientFallback: true });
 
-  const customAgents = [];
-  const externalAgents = [];
-  const seen = new Set();
+  const customMap = new Map();
+  const externalMap = new Map();
 
   if (existsSync(agentsDir)) {
     for (const ent of readdirSync(agentsDir, { withFileTypes: true })) {
@@ -417,12 +284,11 @@ export function listStudioAgents(env = process.env, inventoryOverride = null) {
         continue;
       }
       const key = String(parsed.name || fallbackName).trim().toLowerCase();
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
+      if (!key || RESERVED_AGENT_NAMES.has(key)) continue;
 
-      const indexed = index.agents[key];
-      const isManaged = Boolean(indexed) || parsed.managed;
-      if (isManaged) {
+      // 磁盘 frontmatter 托管标记为最终权威，陈旧索引绝不提升外部代理为托管
+      if (parsed.managed) {
+        const indexed = index.agents[key];
         const merged = {
           ...(indexed || {}),
           ...parsed,
@@ -443,51 +309,46 @@ export function listStudioAgents(env = process.env, inventoryOverride = null) {
           filePath: toPosix(fp),
           updatedAt: indexed?.updatedAt || 0,
         };
-        customAgents.push({
-          ...merged,
-          budget: estimateAgentContextBudget(merged, inventory),
-        });
+        if (!customMap.has(key) || fallbackName === key) {
+          customMap.set(key, { ...merged, budget: estimateAgentContextBudget(merged, inventory) });
+        }
       } else if (parsed.mainAgent !== false) {
-        externalAgents.push({
-          ...parsed,
-          name: key,
-          linkedProfile: 'keep',
-          readonly: true,
-          managed: false,
-          source: 'external',
-          filePath: toPosix(fp),
-          budget: estimateAgentContextBudget(parsed, inventory),
-        });
+        if (!externalMap.has(key) || fallbackName === key) {
+          externalMap.set(key, {
+            ...parsed,
+            name: key,
+            linkedProfile: 'keep',
+            readonly: true,
+            managed: false,
+            source: 'external',
+            filePath: toPosix(fp),
+            budget: estimateAgentContextBudget(parsed, inventory),
+          });
+        }
       }
     }
   }
 
-  customAgents.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || a.name.localeCompare(b.name));
-  externalAgents.sort((a, b) => a.name.localeCompare(b.name));
+  const customAgents = Array.from(customMap.values()).sort(
+    (a, b) => (b.updatedAt || 0) - (a.updatedAt || 0) || a.name.localeCompare(b.name)
+  );
+  const externalAgents = Array.from(externalMap.entries())
+    .filter(([k]) => !customMap.has(k))
+    .map(([, v]) => v)
+    .sort((a, b) => a.name.localeCompare(b.name));
 
-  const launchable = [
-    ...builtinTemplates.map((a) => ({
-      name: a.name,
-      description: a.description,
-      source: 'builtin',
-      linkedProfile: a.linkedProfile,
-      estTokens: a.budget.total,
-    })),
-    ...customAgents.map((a) => ({
-      name: a.name,
-      description: a.description,
-      source: 'custom',
-      linkedProfile: a.linkedProfile,
-      estTokens: a.budget.total,
-    })),
-    ...externalAgents.map((a) => ({
-      name: a.name,
-      description: a.description,
-      source: 'external',
-      linkedProfile: 'keep',
-      estTokens: a.budget.total,
-    })),
-  ];
+  const launchable = [];
+  const launchSeen = new Set();
+  const addLaunchGroup = (items, source) => {
+    for (const a of items) {
+      if (!a.name || launchSeen.has(a.name)) continue;
+      launchSeen.add(a.name);
+      launchable.push(toLaunchEntry(a, source));
+    }
+  };
+  addLaunchGroup(builtinTemplates, 'builtin');
+  addLaunchGroup(customAgents, 'custom');
+  addLaunchGroup(externalAgents, 'external');
 
   return {
     agentsDir: toPosix(agentsDir),
@@ -515,9 +376,9 @@ export function saveCustomAgent(input, env = process.env) {
 
   return withFileLock(indexPath, () => {
     const index = loadManagedIndex(env);
-    if (existsSync(targetPath) && !index.agents[spec.name]) {
+    if (existsSync(targetPath)) {
       const existingRaw = readFileSync(targetPath, 'utf8');
-      if (!existingRaw.includes(MANAGED_MARKER)) {
+      if (!hasFrontmatterManagedMarker(existingRaw)) {
         throw new Error(
           `目录中已存在非本工坊托管的 "${spec.name}.md"，为防止误覆盖已拒绝写入，请更换名称`
         );
@@ -531,16 +392,7 @@ export function saveCustomAgent(input, env = process.env) {
     index.agents[spec.name] = record;
     saveManagedIndex(index, env);
 
-    const redactedMcpEntries = resolvedMcpEntries.map((m) => ({
-      ...m,
-      env: m.env
-        ? Object.fromEntries(Object.keys(m.env).map((k) => [k, '<redacted-on-preview>']))
-        : undefined,
-      headers: m.headers
-        ? Object.fromEntries(Object.keys(m.headers).map((k) => [k, '<redacted-on-preview>']))
-        : undefined,
-    }));
-
+    const redactedMcpEntries = resolvedMcpEntries.map(redactMcpEntry);
     return {
       ok: true,
       agent: {
@@ -581,7 +433,7 @@ export function deleteCustomAgent(rawName, env = process.env) {
       throw new Error(`未找到自定义主代理 "${name}"`);
     }
     const content = readFileSync(targetPath, 'utf8');
-    if (!indexed && !content.includes(MANAGED_MARKER)) {
+    if (!hasFrontmatterManagedMarker(content)) {
       throw new Error(`"${name}.md" 非本工坊创建，已拒绝删除以保护你的外部配置`);
     }
     rmSync(targetPath, { force: true });
@@ -597,16 +449,21 @@ export function deleteCustomAgent(rawName, env = process.env) {
  * 返回当前可由顶部启动栏 / CLI 启动的主代理映射（name -> metadata）。
  */
 export function getLaunchableAgentsMap(env = process.env) {
-  const { launchable } = listStudioAgents(env);
-  const map = new Map();
-  map.set('main', {
-    name: 'main',
-    description: '标准全量编程主代理',
-    source: 'host',
-    linkedProfile: 'tech',
-  });
-  for (const item of launchable) {
-    map.set(item.name, item);
-  }
+  const { builtinTemplates, customAgents, externalAgents } = listStudioAgents(env);
+  const map = new Map([
+    [
+      'main',
+      { name: 'main', description: '标准全量编程主代理', source: 'host', linkedProfile: 'tech' },
+    ],
+  ]);
+  const addGroup = (items, source) => {
+    for (const a of items) {
+      if (!a.name || map.has(a.name)) continue;
+      map.set(a.name, toLaunchEntry(a, source));
+    }
+  };
+  addGroup(builtinTemplates, 'builtin');
+  addGroup(customAgents, 'custom');
+  addGroup(externalAgents, 'external');
   return map;
 }

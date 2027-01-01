@@ -1,3 +1,3 @@
 <subtext_cue>
-closing beat -> append one standalone final line formatted as bracketed thought emoji character name colon unspoken motive during tense interpersonal scenes
+closing beat -> append one standalone final line wrapped in ascii square brackets starting with 💭 emoji followed by character name colon unspoken motive during tense interpersonal scenes
 </subtext_cue>

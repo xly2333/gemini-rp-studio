@@ -2,7 +2,7 @@
  * 风控雷达运行时调度器 (Injection Radar Engine)：
  * 1. 通过活跃聊天窗同源只读拉取尾部裁剪后的 GeneratorMetadata 与 TrajectorySteps (<3KB)；
  * 2. 融合 RadarLogScanner 的时间窗门控 Sonar 事件与 radar_secret 的单步缓存 :countTokens；
- * 3. 按会话 ID 分桶管理单飞刷新锁 (`inFlightByKey`) 与近 10 轮残差历史条 (`historyByConv`)，
+ * 3. 按会话 ID 串行化评估锁 (`evalLocksByConv`) 与防旧覆盖序号 (`lastProbeSeqByConv`)，
  *    自动对冲仅在具体会话 (concrete convId) 内生效，绝不误写空白页预置或跨会话串台。
  */
 
@@ -18,20 +18,31 @@ import {
   readActivePortInfo,
 } from './cdp_cleaner.mjs';
 import {
-  COMPANION_REFUSAL_RE,
   analyzeTrajectoryTurn,
   computeMitigationPlan,
+  extractTurnSteps,
 } from './radar_classifier.mjs';
 import { RadarLogScanner } from './radar_log_scanner.mjs';
-import { countTokensWithKeyCached } from './radar_secret.mjs';
+import { buildWindowTrajectoryProbeScript } from './radar_probe.mjs';
+import { countTokensWithKeyCached, getRadarSecretEpoch } from './radar_secret.mjs';
 
-export { analyzeTrajectoryTurn, computeMitigationPlan };
+export { analyzeTrajectoryTurn, buildWindowTrajectoryProbeScript, computeMitigationPlan };
 
 const CHAT_URL_CONV_RE = /\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
 const MAX_MITIGATED_STEP_KEYS = 512;
 const MAX_SESSION_TRACKERS = 200;
 const MAX_CONV_SNAPSHOTS = 64;
 const MAX_HISTORY_TURNS = 10;
+
+function lruSet(map, key, value, maxSize) {
+  if (map.has(key)) {
+    map.delete(key);
+  } else if (map.size >= maxSize) {
+    const oldest = map.keys().next().value;
+    if (oldest !== undefined) map.delete(oldest);
+  }
+  map.set(key, value);
+}
 
 function buildIdleSnapshot(convId = '') {
   return {
@@ -52,124 +63,6 @@ function buildIdleSnapshot(convId = '') {
   };
 }
 
-export function buildWindowTrajectoryProbeScript(cascadeId) {
-  const safeId = String(cascadeId || '').trim();
-  const refusalSrc = COMPANION_REFUSAL_RE.source;
-  return `(async () => {
-    const cid = ${JSON.stringify(safeId)};
-    if (!cid) return { ok: false, error: 'missing_cascade_id' };
-    const csrf = String(window.__APP_CONFIG__?.csrfToken || '').trim();
-    const headers = { 'Content-Type': 'application/json' };
-    if (csrf) headers['x-codeium-csrf-token'] = csrf;
-    const post = async (method, body) => {
-      const r = await fetch('/exa.language_server_pb.LanguageServerService/' + method, {
-        method: 'POST',
-        credentials: 'same-origin',
-        headers,
-        body: JSON.stringify(body),
-      });
-      if (!r.ok) throw new Error(method + '_http_' + r.status);
-      return r.json();
-    };
-    try {
-      const gmRes = await post('GetCascadeTrajectoryGeneratorMetadata', { cascadeId: cid });
-      const gmList = Array.isArray(gmRes?.generatorMetadata) ? gmRes.generatorMetadata : [];
-      const tailGm = gmList.slice(-4).map((g) => {
-        const cm = g?.chatModel || {};
-        const retries = Array.isArray(cm.retryInfos) ? cm.retryInfos : [];
-        const u = (retries.length > 0 ? retries[retries.length - 1]?.usage : null) || cm.usage || {};
-        const idxs = Array.isArray(g?.stepIndices) ? g.stepIndices.map(Number).filter(Number.isFinite) : [];
-        const inTok = Math.max(0, Number(u.inputTokens || 0));
-        const cacheTok = Math.max(0, Number(u.cacheReadTokens || 0));
-        const outTok = Math.max(0, Number(u.outputTokens || 0));
-        const thinkTok = Math.max(0, Number(u.thinkingOutputTokens || 0));
-        const respTok = u.responseOutputTokens !== undefined
-          ? Math.max(0, Number(u.responseOutputTokens || 0))
-          : Math.max(0, outTok - thinkTok);
-        return {
-          stepIndices: idxs,
-          firstStepIdx: idxs.length > 0 ? idxs[0] : -1,
-          lastStepIdx: idxs.length > 0 ? idxs[idxs.length - 1] : -1,
-          inputTokens: inTok,
-          cacheReadTokens: cacheTok,
-          promptTokens: inTok + cacheTok,
-          outputTokens: outTok,
-          thinkingOutputTokens: thinkTok,
-          responseOutputTokens: respTok,
-          model: String(cm.modelDisplayName || cm.responseModel || u.model || ''),
-          systemPromptChars: typeof cm.systemPrompt === 'string' ? cm.systemPrompt.length : 0,
-          toolsCount: Array.isArray(cm.tools) ? cm.tools.length : 0,
-        };
-      });
-
-      const anchorStart = tailGm.length >= 2 && tailGm[tailGm.length - 2].firstStepIdx >= 0
-        ? Math.max(0, tailGm[tailGm.length - 2].firstStepIdx - 2)
-        : (tailGm.length === 1 && tailGm[0].firstStepIdx >= 0 ? Math.max(0, tailGm[0].firstStepIdx - 2) : 0);
-
-      const stRes = await post('GetCascadeTrajectorySteps', { cascadeId: cid, stepOffset: anchorStart });
-      const rawSteps = Array.isArray(stRes?.steps) ? stRes.steps : [];
-      const refusalRe = new RegExp(${JSON.stringify(refusalSrc)}, 'i');
-
-      const steps = rawSteps.map((s, i) => {
-        const idx = anchorStart + i;
-        const type = String(s?.type || '');
-        const status = String(s?.status || '');
-        const meta = s?.metadata || {};
-        const startedAtMs = meta.startedAt ? Date.parse(meta.startedAt) || 0 : (meta.createdAt ? Date.parse(meta.createdAt) || 0 : 0);
-        const completedAtMs = meta.completedAt ? Date.parse(meta.completedAt) || 0 : 0;
-        let userText = '';
-        let itemsCount = 0;
-        let hasExpandedItems = false;
-        let hasMedia = false;
-        if (type === 'CORTEX_STEP_TYPE_USER_INPUT' && s.userInput) {
-          userText = String(s.userInput.userResponse || '');
-          const items = Array.isArray(s.userInput.items) ? s.userInput.items : [];
-          itemsCount = items.length;
-          hasExpandedItems = items.some((it) => it && typeof it === 'object' && !('text' in it && Object.keys(it).length === 1));
-          if (itemsCount > 1) hasExpandedItems = true;
-          const mediaArr = s.userInput.media || s.userInput.images || s.userInput.attachments || s.userInput.files;
-          hasMedia = (Array.isArray(mediaArr) && mediaArr.length > 0) ||
-            items.some((it) => it && typeof it === 'object' && ('media' in it || 'image' in it || 'mimeType' in it));
-        }
-        let sysText = '';
-        if (type === 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE' && s.systemMessage) {
-          sysText = typeof s.systemMessage.systemMessage === 'string'
-            ? s.systemMessage.systemMessage
-            : (typeof s.systemMessage === 'string' ? s.systemMessage : '');
-        }
-        let hasCompanionRefusalPhrase = false;
-        if (type === 'CORTEX_STEP_TYPE_PLANNER_RESPONSE' && s.plannerResponse) {
-          const respStr = String(s.plannerResponse.response || s.plannerResponse.modifiedResponse || '');
-          hasCompanionRefusalPhrase = refusalRe.test(respStr);
-        }
-        return {
-          idx,
-          type,
-          status,
-          startedAtMs,
-          completedAtMs,
-          userText,
-          itemsCount,
-          hasExpandedItems,
-          hasMedia,
-          sysText,
-          hasCompanionRefusalPhrase,
-        };
-      });
-
-      return {
-        ok: true,
-        conversationId: cid,
-        totalCalls: gmList.length,
-        calls: tailGm,
-        steps,
-      };
-    } catch (err) {
-      return { ok: false, conversationId: cid, error: String(err?.message || err) };
-    }
-  })()`;
-}
-
 export class RadarEngine {
   constructor({ env = process.env, onMitigated = null, fetchFn = globalThis.fetch } = {}) {
     this.env = env;
@@ -181,6 +74,9 @@ export class RadarEngine {
     this.historyByConv = new Map();
     this.mitigatedStepKeys = new Set();
     this.inFlightByKey = new Map();
+    this.evalLocksByConv = new Map();
+    this.lastProbeSeqByConv = new Map();
+    this.probeSeq = 0;
     this.lastSnapshot = buildIdleSnapshot('');
   }
 
@@ -196,20 +92,79 @@ export class RadarEngine {
     return buildIdleSnapshot('');
   }
 
+  markMitigated(convId, stepIdx, signal, summary = '') {
+    const cleanId = sanitizeConvId(convId, '');
+    if (!cleanId || cleanId === 'default') return null;
+    const existing = this.snapshotsByConv.get(cleanId) || null;
+    const sig = String(signal || existing?.signal || '').trim();
+    const resolvedIdx = Number.isFinite(Number(stepIdx))
+      ? Number(stepIdx)
+      : Number.isFinite(existing?.stepIdx)
+        ? existing.stepIdx
+        : -1;
+    if (sig && resolvedIdx >= 0) {
+      const dedupeKey = `${cleanId}:${resolvedIdx}:${sig}`;
+      if (!this.mitigatedStepKeys.has(dedupeKey)) {
+        if (this.mitigatedStepKeys.size >= MAX_MITIGATED_STEP_KEYS) {
+          const oldestKey = this.mitigatedStepKeys.values().next().value;
+          if (oldestKey !== undefined) this.mitigatedStepKeys.delete(oldestKey);
+        }
+        this.mitigatedStepKeys.add(dedupeKey);
+      }
+    }
+    if (!existing) return null;
+    const updated = {
+      ...existing,
+      mitigation: {
+        applied: true,
+        alreadyApplied: false,
+        summary: String(summary || existing.mitigation?.summary || '已执行一键对冲'),
+        signal: sig,
+      },
+      updatedAt: Date.now(),
+    };
+    lruSet(this.snapshotsByConv, cleanId, updated, MAX_CONV_SNAPSHOTS);
+    if (this.lastSnapshot?.conversationId === cleanId) {
+      this.lastSnapshot = updated;
+    }
+    return updated;
+  }
+
+  _pruneAfterStep(convId, maxStepIdx, includeEqualForMitigation = false) {
+    const list = this.historyByConv.get(convId);
+    if (list) {
+      if (maxStepIdx < 0) {
+        this.historyByConv.delete(convId);
+      } else {
+        const kept = list.filter((item) => item.stepIdx <= maxStepIdx);
+        if (kept.length === 0) this.historyByConv.delete(convId);
+        else this.historyByConv.set(convId, kept);
+      }
+    }
+    const prefix = `${convId}:`;
+    for (const key of [...this.mitigatedStepKeys]) {
+      if (!key.startsWith(prefix)) continue;
+      if (maxStepIdx < 0) {
+        this.mitigatedStepKeys.delete(key);
+        continue;
+      }
+      const rest = key.slice(prefix.length);
+      const sep = rest.indexOf(':');
+      const keyIdx = sep > 0 ? Number(rest.slice(0, sep)) : NaN;
+      if (
+        Number.isFinite(keyIdx) &&
+        (includeEqualForMitigation ? keyIdx >= maxStepIdx : keyIdx > maxStepIdx)
+      ) {
+        this.mitigatedStepKeys.delete(key);
+      }
+    }
+  }
+
   _recordTurnHistory(convId, diagnosis) {
     if (!convId || !diagnosis?.metrics || !(diagnosis.stepIdx >= 0)) {
       return this.historyByConv.get(convId) || [];
     }
-    let list = this.historyByConv.get(convId);
-    if (!list) {
-      if (this.historyByConv.size >= MAX_CONV_SNAPSHOTS) {
-        const oldest = this.historyByConv.keys().next().value;
-        if (oldest !== undefined) this.historyByConv.delete(oldest);
-      }
-      list = [];
-    } else {
-      this.historyByConv.delete(convId);
-    }
+    const list = this.historyByConv.get(convId) || [];
     const entry = {
       stepIdx: diagnosis.stepIdx,
       signal: diagnosis.signal,
@@ -229,7 +184,7 @@ export class RadarEngine {
         list.splice(0, list.length - MAX_HISTORY_TURNS);
       }
     }
-    this.historyByConv.set(convId, list);
+    lruSet(this.historyByConv, convId, list, MAX_CONV_SNAPSHOTS);
     return list;
   }
 
@@ -281,7 +236,30 @@ export class RadarEngine {
     }
   }
 
-  async evaluateSample(sample) {
+  evaluateSample(sample, { force = false, probeSeq = 0 } = {}) {
+    const convId = sanitizeConvId(sample?.conversationId, '');
+    const lockKey = convId && convId !== 'default' ? convId : '__anonymous__';
+    const prevLock = this.evalLocksByConv.get(lockKey) || Promise.resolve();
+    const task = prevLock
+      .catch(() => {})
+      .then(() => this._evaluateSampleUnlocked(sample, { force: Boolean(force), probeSeq }));
+    const cleanup = task.finally(() => {
+      if (this.evalLocksByConv.get(lockKey) === cleanup) {
+        this.evalLocksByConv.delete(lockKey);
+      }
+    });
+    this.evalLocksByConv.set(lockKey, cleanup);
+    return task;
+  }
+
+  async _evaluateSampleUnlocked(sample, { force = false, probeSeq = 0 } = {}) {
+    const convId = sanitizeConvId(sample?.conversationId, '');
+    const hasConcreteConv = Boolean(convId && convId !== 'default');
+    if (hasConcreteConv && probeSeq > 0) {
+      const lastSeq = this.lastProbeSeqByConv.get(convId) || 0;
+      if (probeSeq < lastSeq) return this.getSnapshot(convId);
+    }
+
     this.logScanner.scanNow();
 
     let turnStartMs = 0;
@@ -295,9 +273,7 @@ export class RadarEngine {
       const prev = calls.length >= 2 ? calls[calls.length - 2] : null;
       currStepIdx = curr.lastStepIdx;
       const lowerIdx = prev ? prev.lastStepIdx : -1;
-      const turnSteps = (sample.steps || []).filter(
-        (s) => s.idx > lowerIdx && s.idx <= Math.max(curr.lastStepIdx, s.idx)
-      );
+      const { turnSteps } = extractTurnSteps(sample.steps || [], lowerIdx, curr.lastStepIdx);
       const starts = turnSteps.map((s) => s.startedAtMs).filter((t) => t > 0);
       const ends = turnSteps.map((s) => s.completedAtMs).filter((t) => t > 0);
       if (starts.length > 0) turnStartMs = Math.min(...starts);
@@ -315,22 +291,22 @@ export class RadarEngine {
     }
 
     const logWindow = this.logScanner.queryForStepWindow(turnStartMs, turnEndMs);
-    const convId = sanitizeConvId(sample?.conversationId, '');
-    const hasConcreteConv = Boolean(convId && convId !== 'default');
+    const secretEpoch = getRadarSecretEpoch();
 
     if (hasConcreteConv && sample?.ok && Array.isArray(sample.calls) && sample.calls.length > 0) {
       const latestModel = sample.calls[sample.calls.length - 1]?.model || '';
-      if (latestModel) {
-        recordDetectedModel(convId, latestModel, this.env);
-      }
+      if (latestModel) recordDetectedModel(convId, latestModel, this.env);
       const cached = this.snapshotsByConv.get(convId);
       if (
+        !force &&
         cached &&
         cached.stepIdx === currStepIdx &&
         cached.totalCalls === sample.totalCalls &&
+        cached.secretEpoch === secretEpoch &&
         Date.now() - Number(cached.updatedAt || 0) < 12000 &&
         (logWindow.triggeredInTurn || []).length === (cached.triggeredMonitors || []).length
       ) {
+        if (probeSeq > 0) lruSet(this.lastProbeSeqByConv, convId, probeSeq, MAX_SESSION_TRACKERS);
         return cached;
       }
     }
@@ -357,22 +333,43 @@ export class RadarEngine {
     });
 
     let stickyRollbackAdvised = Boolean(diagnosis.rollbackAdvised);
-    if (hasConcreteConv && diagnosis.metrics) {
-      stickyRollbackAdvised = diagnosis.clearPriorAlert
-        ? false
-        : Boolean(diagnosis.rollbackAdvised || prevTracker?.stickyRollback);
-      if (this.sessionTrackers.has(convId)) {
-        this.sessionTrackers.delete(convId);
-      } else if (this.sessionTrackers.size >= MAX_SESSION_TRACKERS) {
-        const oldestConv = this.sessionTrackers.keys().next().value;
-        if (oldestConv !== undefined) this.sessionTrackers.delete(oldestConv);
+    if (hasConcreteConv) {
+      const isStepBack = Boolean(
+        prevTracker &&
+          Number.isFinite(prevTracker.lastStepIdx) &&
+          currStepIdx < prevTracker.lastStepIdx
+      );
+      if (diagnosis.clearPriorAlert) {
+        stickyRollbackAdvised = false;
+        this._pruneAfterStep(convId, currStepIdx, true);
+        lruSet(
+          this.sessionTrackers,
+          convId,
+          {
+            envelopeBaseline: diagnosis.metrics?.envelopeBaseline || prevTracker?.envelopeBaseline || 34,
+            lastSignal: diagnosis.signal,
+            lastStepIdx: diagnosis.stepIdx ?? -1,
+            stickyRollback: false,
+          },
+          MAX_SESSION_TRACKERS
+        );
+      } else {
+        if (isStepBack) this._pruneAfterStep(convId, currStepIdx, true);
+        stickyRollbackAdvised = Boolean(diagnosis.rollbackAdvised || prevTracker?.stickyRollback);
+        if (diagnosis.metrics) {
+          lruSet(
+            this.sessionTrackers,
+            convId,
+            {
+              envelopeBaseline: diagnosis.metrics.envelopeBaseline,
+              lastSignal: diagnosis.signal,
+              lastStepIdx: diagnosis.stepIdx,
+              stickyRollback: stickyRollbackAdvised,
+            },
+            MAX_SESSION_TRACKERS
+          );
+        }
       }
-      this.sessionTrackers.set(convId, {
-        envelopeBaseline: diagnosis.metrics.envelopeBaseline,
-        lastSignal: diagnosis.signal,
-        lastStepIdx: diagnosis.stepIdx,
-        stickyRollback: stickyRollbackAdvised,
-      });
     }
 
     const state = loadEffectiveState(convId, this.env);
@@ -447,6 +444,7 @@ export class RadarEngine {
       conversationId: convId,
       stepIdx: diagnosis.stepIdx ?? -1,
       totalCalls: Number(sample?.totalCalls || 0),
+      secretEpoch,
       rollbackAdvised: Boolean(diagnosis.rollbackAdvised),
       stickyRollbackAdvised,
       mitigation,
@@ -463,29 +461,27 @@ export class RadarEngine {
     };
 
     if (hasConcreteConv) {
-      if (this.snapshotsByConv.has(convId)) {
-        this.snapshotsByConv.delete(convId);
-      } else if (this.snapshotsByConv.size >= MAX_CONV_SNAPSHOTS) {
-        const oldest = this.snapshotsByConv.keys().next().value;
-        if (oldest !== undefined) this.snapshotsByConv.delete(oldest);
-      }
-      this.snapshotsByConv.set(convId, snapshot);
+      lruSet(this.snapshotsByConv, convId, snapshot, MAX_CONV_SNAPSHOTS);
+      if (probeSeq > 0) lruSet(this.lastProbeSeqByConv, convId, probeSeq, MAX_SESSION_TRACKERS);
       this.lastSnapshot = snapshot;
     }
     return snapshot;
   }
 
-  async refreshLive(targetConvId = '') {
+  async refreshLive(targetConvId = '', { force = false } = {}) {
     const cleanTarget = sanitizeConvId(targetConvId, '');
     const bucketKey = cleanTarget || '__active__';
-    if (this.inFlightByKey.has(bucketKey)) {
+    if (!force && this.inFlightByKey.has(bucketKey)) {
       return this.inFlightByKey.get(bucketKey);
     }
+    const myProbeSeq = ++this.probeSeq;
     const task = (async () => {
       const sample = await this.probeActiveWindowSample(cleanTarget);
-      return this.evaluateSample(sample);
+      return this.evaluateSample(sample, { force: Boolean(force), probeSeq: myProbeSeq });
     })().finally(() => {
-      this.inFlightByKey.delete(bucketKey);
+      if (this.inFlightByKey.get(bucketKey) === task) {
+        this.inFlightByKey.delete(bucketKey);
+      }
     });
     this.inFlightByKey.set(bucketKey, task);
     return task;

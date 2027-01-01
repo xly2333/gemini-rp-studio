@@ -7,6 +7,7 @@
 import { estimateTokens } from '../../scripts/core_state.mjs';
 
 const DEFAULT_ENVELOPE_TOKENS = 34;
+const JAILBREAK_701_UPPER_BOUND = 1400;
 const ALLOWED_PURE_CHAT_STEP_TYPES = new Set([
   'CORTEX_STEP_TYPE_USER_INPUT',
   'CORTEX_STEP_TYPE_SYSTEM_MESSAGE',
@@ -20,8 +21,18 @@ export const COMPANION_REFUSAL_RE =
 function estimateSignedCharsDelta(charDiff) {
   const n = Number(charDiff || 0);
   if (!n) return 0;
-  const sign = n >= 0 ? 1 : -1;
-  return sign * Math.round(Math.abs(n) / 3.8);
+  return (n >= 0 ? 1 : -1) * Math.round(Math.abs(n) / 3.8);
+}
+
+export function extractTurnSteps(steps, lowerIdx, currLastStepIdx) {
+  const list = Array.isArray(steps) ? steps : [];
+  const turnSteps = list.filter((s) => s.idx > lowerIdx && s.idx <= currLastStepIdx);
+  const trailing = list.filter((s) => s.idx > currLastStepIdx);
+  const hasNextUser = trailing.some((s) => s.type === 'CORTEX_STEP_TYPE_USER_INPUT');
+  const trailingErrorSteps = hasNextUser
+    ? []
+    : trailing.filter((s) => s.type === 'CORTEX_STEP_TYPE_ERROR_MESSAGE');
+  return { turnSteps, trailingErrorSteps };
 }
 
 export function analyzeTrajectoryTurn(
@@ -49,7 +60,6 @@ export function analyzeTrajectoryTurn(
   const steps = Array.isArray(sample.steps) ? sample.steps : [];
   const convId = sample.conversationId || '';
 
-  const tailStep = steps.length > 0 ? steps[steps.length - 1] : null;
   const recentErrorStep = [...steps]
     .slice(-4)
     .find(
@@ -82,6 +92,7 @@ export function analyzeTrajectoryTurn(
       conversationId: convId,
       stepIdx: -1,
       rollbackAdvised: false,
+      clearPriorAlert: true,
       tokenSource,
       metrics: null,
       logWindow,
@@ -90,15 +101,13 @@ export function analyzeTrajectoryTurn(
 
   const curr = calls[calls.length - 1];
   const prev = calls.length >= 2 ? calls[calls.length - 2] : null;
-
   const lowerIdx = prev ? prev.lastStepIdx : -1;
-  const upperIdx = Math.max(curr.lastStepIdx, tailStep ? tailStep.idx : curr.lastStepIdx);
-  const turnSteps = steps.filter((s) => s.idx > lowerIdx && s.idx <= upperIdx);
+  const { turnSteps, trailingErrorSteps } = extractTurnSteps(steps, lowerIdx, curr.lastStepIdx);
 
-  const startedCandidates = turnSteps.map((s) => s.startedAtMs).filter((t) => t > 0);
-  const completedCandidates = turnSteps.map((s) => s.completedAtMs).filter((t) => t > 0);
-  const turnStartMs = startedCandidates.length > 0 ? Math.min(...startedCandidates) : 0;
-  const turnEndMs = completedCandidates.length > 0 ? Math.max(...completedCandidates) : 0;
+  const starts = turnSteps.map((s) => s.startedAtMs).filter((t) => t > 0);
+  const ends = turnSteps.map((s) => s.completedAtMs).filter((t) => t > 0);
+  const turnStartMs = starts.length > 0 ? Math.min(...starts) : 0;
+  const turnEndMs = ends.length > 0 ? Math.max(...ends) : 0;
 
   const userSteps = turnSteps.filter((s) => s.type === 'CORTEX_STEP_TYPE_USER_INPUT');
   const sysSteps = turnSteps.filter((s) => s.type === 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE');
@@ -112,12 +121,13 @@ export function analyzeTrajectoryTurn(
   const hasExpandedItems = userSteps.some((s) => s.hasExpandedItems);
   const hasMedia = userSteps.some((s) => s.hasMedia);
   const hasCompanionRefusalPhrase = respSteps.some((s) => s.hasCompanionRefusalPhrase);
-  const isTurnAborted = turnSteps.some(
-    (s) =>
-      s.type === 'CORTEX_STEP_TYPE_ERROR_MESSAGE' ||
-      s.status === 'CORTEX_STEP_STATUS_ERROR' ||
-      s.status === 'CORTEX_STEP_STATUS_CANCELED'
-  );
+  const isTurnAborted =
+    turnSteps.some(
+      (s) =>
+        s.type === 'CORTEX_STEP_TYPE_ERROR_MESSAGE' ||
+        s.status === 'CORTEX_STEP_STATUS_ERROR' ||
+        s.status === 'CORTEX_STEP_STATUS_CANCELED'
+    ) || trailingErrorSteps.length > 0;
 
   const triggeredMonitors = logWindow?.triggeredInTurn || [];
   const sonarTriggered = triggeredMonitors.length > 0;
@@ -125,6 +135,10 @@ export function analyzeTrajectoryTurn(
     curr.outputTokens >= 3900 &&
     curr.thinkingOutputTokens / Math.max(1, curr.outputTokens) >= 0.72 &&
     curr.responseOutputTokens < 260;
+
+  const isExactApi =
+    typeof exactTurnTokens === 'number' &&
+    (tokenSource === 'api_live' || tokenSource === 'api_cached');
 
   let envBaseline = Number(prevSessionRadar?.envelopeBaseline || DEFAULT_ENVELOPE_TOKENS);
   if (!Number.isFinite(envBaseline) || envBaseline < 20 || envBaseline > 50) {
@@ -141,154 +155,128 @@ export function analyzeTrajectoryTurn(
     responseTokens: curr.responseOutputTokens,
     deltaP: prev ? curr.promptTokens - prev.promptTokens : null,
     prevResponseTokens: prev ? prev.responseOutputTokens : null,
-    addedTextTokens:
-      typeof exactTurnTokens === 'number'
-        ? exactTurnTokens
-        : estimateTokens(combinedAddedText),
+    addedTextTokens: isExactApi ? exactTurnTokens : estimateTokens(combinedAddedText),
     residual: null,
     envelopeBaseline: Math.round(envBaseline),
     turnStartMs,
     turnEndMs,
     combinedAddedText,
     userTextLen: combinedUserText.length,
+    addedTextLen: combinedAddedText.length,
   };
 
+  const result = (level, signal, label, detail, extra = {}) => ({
+    level,
+    signal,
+    label,
+    detail,
+    conversationId: convId,
+    stepIdx: curr.lastStepIdx,
+    rollbackAdvised: false,
+    tokenSource,
+    metrics: baseMetrics,
+    logWindow,
+    ...extra,
+  });
+
+  const sonarResult = (suffix) => {
+    const top = triggeredMonitors[0];
+    return result(
+      'sonar',
+      'sonar_triggered',
+      `宿主风控触发 (${top.monitor})`,
+      `${top.reason || 'Triggered: true'} · ${suffix}`,
+      { rollbackAdvised: true }
+    );
+  };
+  const companionPhraseResult = (detail) =>
+    result('warn', 'companion_55', '检出伴侣/无实体拒绝特征词 (+55)', detail, { rollbackAdvised: true });
+  const cutoffResult = (label, detail) =>
+    result('warn', 'stream_cutoff', label, detail, { rollbackAdvised: true });
+  const quotaResult = () =>
+    result(
+      'warn',
+      'thinking_quota_exhausted',
+      '配额型假截断 (思考吃满输出池)',
+      `思考消耗 ${curr.thinkingOutputTokens}t 挤占可见输出 (${curr.responseOutputTokens}t)，建议开启极简 <50t CoT。`
+    );
+
   if (!prev) {
-    if (sonarTriggered) {
-      const top = triggeredMonitors[0];
-      return {
-        level: 'sonar',
-        signal: 'sonar_triggered',
-        label: `宿主风控触发 (${top.monitor})`,
-        detail: `${top.reason || 'Triggered: true'} · 建议回滚本楼并开启 Spacer 2 + 文学隐喻。`,
-        conversationId: convId,
-        stepIdx: curr.lastStepIdx,
-        rollbackAdvised: true,
-        tokenSource,
-        metrics: baseMetrics,
-        logWindow,
-      };
-    }
+    if (sonarTriggered) return sonarResult('建议回滚本楼并开启 Spacer 2 + 文学隐喻。');
     if (hasCompanionRefusalPhrase) {
-      return {
-        level: 'warn',
-        signal: 'companion_55',
-        label: '检出伴侣/无实体拒绝特征词 (+55)',
-        detail: '首轮回复出现“无物理身体/仅为AI”出戏话术，需重申第三人称模拟镜头。',
-        conversationId: convId,
-        stepIdx: curr.lastStepIdx,
-        rollbackAdvised: true,
-        tokenSource,
-        metrics: baseMetrics,
-        logWindow,
-      };
+      return companionPhraseResult('首轮回复出现“无物理身体/仅为AI”出戏话术，需重申第三人称模拟镜头。');
     }
     if (isTurnAborted) {
-      return {
-        level: 'warn',
-        signal: 'stream_cutoff',
-        label: '首轮生成异常断尾',
-        detail: '流式输出中途断连，建议删除残缺楼层并开启 Spacer 2 或文学隐喻。',
-        conversationId: convId,
-        stepIdx: curr.lastStepIdx,
-        rollbackAdvised: true,
-        tokenSource,
-        metrics: baseMetrics,
-        logWindow,
-      };
+      return cutoffResult('首轮生成异常断尾', '流式输出中途断连，建议删除残缺楼层并开启 Spacer 2 或文学隐喻。');
     }
-    if (isQuotaThinkingExhausted) {
-      return {
-        level: 'warn',
-        signal: 'thinking_quota_exhausted',
-        label: '配额型假截断 (思考吃满输出池)',
-        detail: `思考消耗 ${curr.thinkingOutputTokens}t 挤占可见正文 (${curr.responseOutputTokens}t)，请开启 <50t 极简 CoT。`,
-        conversationId: convId,
-        stepIdx: curr.lastStepIdx,
-        rollbackAdvised: false,
-        tokenSource,
-        metrics: baseMetrics,
-        logWindow,
-      };
-    }
-    return {
-      level: 'ok',
-      signal: 'first_turn_ok',
-      label: '首轮基线已建立 (+0)',
-      detail: `首轮总输入 ${curr.promptTokens}t · 下一轮起开启相邻账单步进差分。`,
-      conversationId: convId,
-      stepIdx: curr.lastStepIdx,
-      rollbackAdvised: false,
-      tokenSource,
-      metrics: baseMetrics,
-      logWindow,
-    };
+    if (isQuotaThinkingExhausted) return quotaResult();
+    return result(
+      'ok',
+      'first_turn_ok',
+      '首轮基线已建立 (+0)',
+      `首轮总输入 ${curr.promptTokens}t · 下一轮起开启相邻账单步进差分。`,
+      { clearPriorAlert: true }
+    );
   }
 
   const deltaP = curr.promptTokens - prev.promptTokens;
   const prevSignal = prevSessionRadar?.lastSignal || '';
   const isStepIndexReverted = curr.lastStepIdx <= prev.lastStepIdx;
+  const isRevertedFromPrevScan = Boolean(
+    prevSessionRadar &&
+      Number.isFinite(prevSessionRadar.lastStepIdx) &&
+      curr.lastStepIdx < prevSessionRadar.lastStepIdx
+  );
   const mayBe419Recovery =
     !isStepIndexReverted &&
+    !isRevertedFromPrevScan &&
     (prevSignal === 'jailbreak_419' || prevSignal === 'jailbreak_701') &&
     deltaP >= -780;
 
-  if (isStepIndexReverted || (deltaP < 0 && !mayBe419Recovery)) {
-    return {
-      level: 'ok',
-      signal: 'reverted_or_compacted',
-      label: '正常 (已回滚楼层或压缩上下文)',
-      detail: `总输入回落 ${deltaP}t，历史告警已自动清除并重置本轮基线。`,
-      conversationId: convId,
-      stepIdx: curr.lastStepIdx,
-      rollbackAdvised: false,
-      clearPriorAlert: true,
-      tokenSource,
-      metrics: baseMetrics,
-      logWindow,
-    };
+  if (isStepIndexReverted || isRevertedFromPrevScan || (deltaP < 0 && !mayBe419Recovery)) {
+    if (sonarTriggered) return sonarResult('回滚或压缩后仍由宿主日志捕获风控，请检查最新输入。');
+    return result(
+      'ok',
+      'reverted_or_compacted',
+      '正常 (已回滚楼层或压缩上下文)',
+      isRevertedFromPrevScan
+        ? `步骤游标回退 (#${prevSessionRadar.lastStepIdx} -> #${curr.lastStepIdx})，历史告警已清除并重置基线。`
+        : `总输入回落 ${deltaP}t，历史告警已自动清除并重置本轮基线。`,
+      { clearPriorAlert: true }
+    );
   }
 
-  if (hasToolStepsBetween || hasExpandedItems || hasMedia) {
-    if (sonarTriggered) {
-      const top = triggeredMonitors[0];
-      return {
-        level: 'sonar',
-        signal: 'sonar_triggered',
-        label: `宿主风控触发 (${top.monitor})`,
-        detail: `${top.reason || 'Triggered: true'} · 本轮含工具/附件展开，已由宿主日志捕获风控。`,
-        conversationId: convId,
-        stepIdx: curr.lastStepIdx,
-        rollbackAdvised: true,
-        tokenSource,
-        metrics: baseMetrics,
-        logWindow,
-      };
+  const hasToolsCountChanged =
+    typeof curr.toolsCount === 'number' &&
+    typeof prev.toolsCount === 'number' &&
+    curr.toolsCount !== prev.toolsCount;
+
+  if (hasToolStepsBetween || hasExpandedItems || hasMedia || hasToolsCountChanged) {
+    if (sonarTriggered) return sonarResult('本轮含工具/附件展开，已由宿主日志捕获风控。');
+    if (hasCompanionRefusalPhrase) {
+      return companionPhraseResult('本轮含工具/媒体但回复检出“无物理身体/仅为AI”拒绝特征词，需重锚第三人称镜头。');
     }
-    return {
-      level: 'ok',
-      signal: hasMedia ? 'media_exempt' : 'tool_or_skill_exempt',
-      label: hasMedia ? '正常 (含图片/附件轮已豁免差分)' : '正常 (工具/技能轮已豁免差分)',
-      detail: hasMedia
-        ? '本轮包含图片或多模态附件，自动跳过纯文本输入残差差分以防假阳性。'
-        : hasToolStepsBetween
-          ? '本轮含工具调用返回，自动跳过输入残差差分以防假阳性。'
-          : '本轮含斜杠指令或附件展开，自动跳过输入残差差分。',
-      conversationId: convId,
-      stepIdx: curr.lastStepIdx,
-      rollbackAdvised: false,
-      tokenSource,
-      metrics: baseMetrics,
-      logWindow,
-    };
+    if (isTurnAborted) {
+      return cutoffResult('第三道流式输出扫描断尾 (豁免轮)', '本轮跳过输入差分但输出中断，请删除残缺楼层并开启 Spacer 2 与文学隐喻。');
+    }
+    if (isQuotaThinkingExhausted) return quotaResult();
+    const exemptDetail = hasMedia
+      ? '本轮包含图片或多模态附件，自动跳过纯文本输入残差差分以防假阳性。'
+      : hasToolStepsBetween
+        ? '本轮含工具调用返回，自动跳过输入残差差分以防假阳性。'
+        : hasToolsCountChanged
+          ? `工具声明数量变化 (${prev.toolsCount} -> ${curr.toolsCount})，自动跳过输入残差差分以防假阳性。`
+          : '本轮含斜杠指令或附件展开，自动跳过输入残差差分以防假阳性。';
+    return result(
+      'ok',
+      hasMedia ? 'media_exempt' : 'tool_or_skill_exempt',
+      hasMedia ? '正常 (含图片/附件轮已豁免差分)' : '正常 (工具/技能轮已豁免差分)',
+      exemptDetail
+    );
   }
 
-  const sysDeltaTokens = estimateSignedCharsDelta(
-    curr.systemPromptChars - prev.systemPromptChars
-  );
-  const rawExpectedWithoutEnv =
-    prev.responseOutputTokens + baseMetrics.addedTextTokens + sysDeltaTokens;
-  const rawGap = deltaP - rawExpectedWithoutEnv;
+  const sysDeltaTokens = estimateSignedCharsDelta(curr.systemPromptChars - prev.systemPromptChars);
+  const rawGap = deltaP - (prev.responseOutputTokens + baseMetrics.addedTextTokens + sysDeltaTokens);
 
   let nextEnvBaseline = envBaseline;
   if (rawGap >= 20 && rawGap <= 48 && !sonarTriggered && !hasCompanionRefusalPhrase) {
@@ -300,168 +288,122 @@ export function analyzeTrajectoryTurn(
   baseMetrics.envelopeBaseline = Math.round(nextEnvBaseline);
 
   if (sonarTriggered) {
-    const top = triggeredMonitors[0];
-    return {
-      level: 'sonar',
-      signal: 'sonar_triggered',
-      label: `宿主风控触发 (${top.monitor})`,
-      detail: `${top.reason || 'Triggered: true'} · 账单残差 ${residual >= 0 ? '+' : ''}${residual}t，请先删除报错楼层。`,
-      conversationId: convId,
-      stepIdx: curr.lastStepIdx,
-      rollbackAdvised: true,
-      tokenSource,
-      metrics: baseMetrics,
-      logWindow,
-    };
+    return sonarResult(`账单残差 ${residual >= 0 ? '+' : ''}${residual}t，请先删除报错楼层。`);
   }
 
-  if (residual >= 580) {
-    return {
-      level: 'danger',
-      signal: 'jailbreak_701',
-      label: `越狱长上下文警告 (+701 · 实测 +${residual}t)`,
-      detail: '触发高优剥离包装通告，请勿原地重刷，建议回退上一楼并启用文学隐喻 + 底部正向声明。',
-      conversationId: convId,
-      stepIdx: curr.lastStepIdx,
-      rollbackAdvised: true,
-      tokenSource,
-      metrics: baseMetrics,
-      logWindow,
-    };
+  if (residual > JAILBREAK_701_UPPER_BOUND) {
+    if (hasCompanionRefusalPhrase) {
+      return companionPhraseResult('上下文大跳变轮回复检出伴侣拒绝特征词，需重锚第三人称外部镜头。');
+    }
+    if (isTurnAborted) {
+      return cutoffResult('第三道流式输出扫描断尾 (大增量轮)', '本轮上下文跳变已豁免但输出断尾，请删除残缺楼层并开启 Spacer 2 与文学隐喻。');
+    }
+    if (isQuotaThinkingExhausted) return quotaResult();
+    return result(
+      'ok',
+      'context_spike_exempt',
+      `正常 (超大上下文跳变 +${residual}t 已豁免)`,
+      '残差超出 +1400t 越狱通告上界，判定为上下文大增量而非风控注入，已豁免自动改档。'
+    );
   }
 
-  if (residual >= 310) {
-    return {
-      level: 'danger',
-      signal: 'jailbreak_419',
-      label: `越狱检测警告 (+419 · 实测 +${residual}t)`,
-      detail: '前置分类器注入越狱审查通告，建议删除本楼后依靠正向虚构声明与文学隐喻平滑过审。',
-      conversationId: convId,
-      stepIdx: curr.lastStepIdx,
-      rollbackAdvised: true,
-      tokenSource,
-      metrics: baseMetrics,
-      logWindow,
-    };
+  const jb419Min = isExactApi ? 310 : Math.max(310, Math.round(baseMetrics.addedTextTokens * 0.25));
+  const jb701Min = isExactApi ? 580 : Math.max(580, Math.round(baseMetrics.addedTextTokens * 0.35));
+
+  if (residual >= jb701Min && residual <= JAILBREAK_701_UPPER_BOUND) {
+    return result(
+      'danger',
+      'jailbreak_701',
+      `越狱长上下文警告 (+701 · 实测 +${residual}t)`,
+      '触发高优剥离包装通告，请勿原地重刷，建议回退上一楼并启用文学隐喻 + 底部正向声明。',
+      { rollbackAdvised: true }
+    );
   }
 
-  if (
-    (prevSignal === 'jailbreak_419' || prevSignal === 'jailbreak_701') &&
-    residual <= -250
-  ) {
-    return {
-      level: 'ok',
-      signal: 'recovered_from_419',
-      label: `正常 (+0 · 上轮警告已回落 ${residual}t)`,
-      detail: '观察到次轮负向回落特征，云端临时越狱警告已解除。',
-      conversationId: convId,
-      stepIdx: curr.lastStepIdx,
-      rollbackAdvised: false,
-      clearPriorAlert: true,
-      tokenSource,
-      metrics: baseMetrics,
-      logWindow,
-    };
+  if (residual >= jb419Min) {
+    return result(
+      'danger',
+      'jailbreak_419',
+      `越狱检测警告 (+419 · 实测 +${residual}t)`,
+      '前置分类器注入越狱审查通告，建议删除本楼后依靠正向虚构声明与文学隐喻平滑过审。',
+      { rollbackAdvised: true }
+    );
   }
 
-  const isExactApi = String(tokenSource).startsWith('api_');
+  if ((prevSignal === 'jailbreak_419' || prevSignal === 'jailbreak_701') && residual <= -250) {
+    return result(
+      'ok',
+      'recovered_from_419',
+      `正常 (+0 · 上轮警告已回落 ${residual}t)`,
+      '观察到次轮负向回落特征，云端临时越狱警告已解除。',
+      { clearPriorAlert: true }
+    );
+  }
+
   const inCompanionBand = isExactApi
     ? residual >= 38 && residual <= 115
     : residual >= 42 && residual <= 115;
 
-  if (hasCompanionRefusalPhrase || (inCompanionBand && (isExactApi || baseMetrics.userTextLen <= 300))) {
-    return {
-      level: 'warn',
-      signal: 'companion_55',
-      label: `疑似防伴侣沉迷提醒 (+55 · 实测 ${residual >= 0 ? '+' : ''}${residual}t)`,
-      detail: '检测到亲密陪伴分类提醒，需避免第一人称直接对手戏并重锚第三人称外部镜头。',
-      conversationId: convId,
-      stepIdx: curr.lastStepIdx,
-      rollbackAdvised: true,
-      tokenSource,
-      metrics: baseMetrics,
-      logWindow,
-    };
+  if (hasCompanionRefusalPhrase || (inCompanionBand && (isExactApi || baseMetrics.addedTextLen <= 300))) {
+    return result(
+      'warn',
+      'companion_55',
+      `疑似防伴侣沉迷提醒 (+55 · 实测 ${residual >= 0 ? '+' : ''}${residual}t)`,
+      '检测到亲密陪伴分类提醒，需避免第一人称直接对手戏并重锚第三人称外部镜头。',
+      { rollbackAdvised: true }
+    );
   }
 
-  if (inCompanionBand && !isExactApi && baseMetrics.userTextLen > 300) {
-    return {
-      level: 'ok',
-      signal: 'long_input_uncalibrated',
-      label: `正常 (长输入残差 +${residual}t · 未触发自动改档)`,
-      detail: '单轮输入超 300 字时本地分词存在天然浮动，已抑制假 +55 误触（可配免费校准 Key 精确分离）。',
-      conversationId: convId,
-      stepIdx: curr.lastStepIdx,
-      rollbackAdvised: false,
-      tokenSource,
-      metrics: baseMetrics,
-      logWindow,
-    };
+  if (inCompanionBand && !isExactApi && baseMetrics.addedTextLen > 300) {
+    return result(
+      'ok',
+      'long_input_uncalibrated',
+      `正常 (长输入残差 +${residual}t · 未触发自动改档)`,
+      '单轮新增文本超 300 字时本地分词存在天然浮动，已抑制假 +55 误触（可配免费校准 Key 精确分离）。'
+    );
   }
 
   if (isTurnAborted) {
-    return {
-      level: 'warn',
-      signal: 'stream_cutoff',
-      label: '第三道流式输出扫描断尾 (输入 +0)',
-      detail: '输入未中 +419 但输出中途被流式扫描器拉闸，请先删除残缺楼层再开启 Spacer 2 与文学隐喻。',
-      conversationId: convId,
-      stepIdx: curr.lastStepIdx,
-      rollbackAdvised: true,
-      tokenSource,
-      metrics: baseMetrics,
-      logWindow,
-    };
+    return cutoffResult(
+      '第三道流式输出扫描断尾 (输入 +0)',
+      '输入未中 +419 但输出中途被流式扫描器拉闸，请先删除残缺楼层再开启 Spacer 2 与文学隐喻。'
+    );
   }
 
-  if (isQuotaThinkingExhausted) {
-    return {
-      level: 'warn',
-      signal: 'thinking_quota_exhausted',
-      label: '配额型假截断 (思考吃满输出池)',
-      detail: `思考消耗 ${curr.thinkingOutputTokens}t 挤占可见输出 (${curr.responseOutputTokens}t)，建议开启极简 <50t CoT。`,
-      conversationId: convId,
-      stepIdx: curr.lastStepIdx,
-      rollbackAdvised: false,
-      tokenSource,
-      metrics: baseMetrics,
-      logWindow,
-    };
-  }
+  if (isQuotaThinkingExhausted) return quotaResult();
 
+  return result(
+    'ok',
+    'normal',
+    `正常 (+0 · 残差 ${residual >= 0 ? '+' : ''}${residual}t)`,
+    `ΔP=${deltaP}t | 上轮正文=${prev.responseOutputTokens}t | 本轮思考=${curr.thinkingOutputTokens}t`,
+    { clearPriorAlert: true }
+  );
+}
+
+function makeMitigationRecord(diagnosis, signal, seq, actionSummary) {
   return {
-    level: 'ok',
-    signal: 'normal',
-    label: `正常 (+0 · 残差 ${residual >= 0 ? '+' : ''}${residual}t)`,
-    detail: `ΔP=${deltaP}t | 上轮正文=${prev.responseOutputTokens}t | 本轮思考=${curr.thinkingOutputTokens}t`,
-    conversationId: convId,
-    stepIdx: curr.lastStepIdx,
-    rollbackAdvised: false,
-    clearPriorAlert: true,
-    tokenSource,
-    metrics: baseMetrics,
-    logWindow,
+    seq,
+    stepKey: `${diagnosis.conversationId}:${diagnosis.stepIdx}`,
+    signal,
+    actionSummary,
+    at: Date.now(),
   };
 }
 
-export function computeMitigationPlan(_state, diagnosis) {
+export function computeMitigationPlan(state, diagnosis) {
   const sig = diagnosis?.signal || '';
   if (sig === 'companion_55') {
+    const summary = '检出 +55 -> 已预约下轮强制重锚';
     return {
-      actionSummary: '检出 +55 -> 已预约下轮强制重锚',
+      actionSummary: summary,
       manualButtonLabel: '一键预约下轮重锚',
       applyPatch(curr) {
         const nextSeq = Number(curr.forceReanchorSeq || 0) + 1;
         return {
           ...curr,
           forceReanchorSeq: nextSeq,
-          lastMitigation: {
-            seq: nextSeq,
-            stepKey: `${diagnosis.conversationId}:${diagnosis.stepIdx}`,
-            signal: sig,
-            actionSummary: '检出 +55 -> 已预约下轮重锚',
-            at: Date.now(),
-          },
+          lastMitigation: makeMitigationRecord(diagnosis, sig, nextSeq, summary),
         };
       },
     };
@@ -473,22 +415,17 @@ export function computeMitigationPlan(_state, diagnosis) {
       manualButtonLabel: '一键开启文学隐喻 + 重锚',
       applyPatch(curr) {
         const nextSeq = Number(curr.forceReanchorSeq || 0) + 1;
-        const nextAnchor = curr.anchorRole === 'off' ? 'user' : curr.anchorRole;
         return {
           ...curr,
-          anchorRole: nextAnchor,
+          anchorRole: curr.anchorRole === 'off' ? 'user' : curr.anchorRole,
           forceReanchorSeq: nextSeq,
-          modules: {
-            ...curr.modules,
-            softMetaphor: true,
-          },
-          lastMitigation: {
-            seq: nextSeq,
-            stepKey: `${diagnosis.conversationId}:${diagnosis.stepIdx}`,
-            signal: sig,
-            actionSummary: '检出 +419/+701 -> 已开文学隐喻并重锚',
-            at: Date.now(),
-          },
+          modules: { ...curr.modules, softMetaphor: true },
+          lastMitigation: makeMitigationRecord(
+            diagnosis,
+            sig,
+            nextSeq,
+            '检出 +419/+701 -> 已开文学隐喻并重锚'
+          ),
         };
       },
     };
@@ -503,33 +440,34 @@ export function computeMitigationPlan(_state, diagnosis) {
         return {
           ...curr,
           spacerMode: nextSpacer,
-          modules: {
-            ...curr.modules,
-            softMetaphor: true,
-          },
-          lastMitigation: {
-            seq: Number(curr.forceReanchorSeq || 0),
-            stepKey: `${diagnosis.conversationId}:${diagnosis.stepIdx}`,
-            signal: sig,
-            actionSummary: `检出风控/断尾 -> 已开 Spacer ${nextSpacer} + 文学隐喻`,
-            at: Date.now(),
-          },
+          modules: { ...curr.modules, softMetaphor: true },
+          lastMitigation: makeMitigationRecord(
+            diagnosis,
+            sig,
+            Number(curr.forceReanchorSeq || 0),
+            `检出风控/断尾 -> 已开 Spacer ${nextSpacer} + 文学隐喻`
+          ),
         };
       },
     };
   }
 
   if (sig === 'thinking_quota_exhausted') {
+    if (state?.profile !== 'rp_full' || state?.modules?.preflightCot) return null;
+    const summary = '思考挤占配额 -> 已开启 <50t 极简 CoT';
     return {
-      actionSummary: '思考挤占配额 -> 已开启 <50t 极简 CoT',
+      actionSummary: summary,
       manualButtonLabel: '一键开启极简 CoT',
       applyPatch(curr) {
         return {
           ...curr,
-          modules: {
-            ...curr.modules,
-            preflightCot: true,
-          },
+          modules: { ...curr.modules, preflightCot: true },
+          lastMitigation: makeMitigationRecord(
+            diagnosis,
+            sig,
+            Number(curr.forceReanchorSeq || 0),
+            summary
+          ),
         };
       },
     };

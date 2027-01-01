@@ -3,7 +3,7 @@
  *
  * 用法：
  *   node ./scripts/sync_host.mjs          # 将工作区插件文件同步至 ~/.gemini/config/plugins/gemini-rp-studio
- *   node ./scripts/sync_host.mjs --check  # 仅校验两边 SHA-256 是否完全一致（不一致返回退出码 1）
+ *   node ./scripts/sync_host.mjs --check  # 仅校验两边 SHA-256、体积门禁与无多余/违禁目录
  */
 
 import { createHash } from 'node:crypto';
@@ -13,6 +13,7 @@ import {
   readFileSync,
   readdirSync,
   renameSync,
+  rmdirSync,
   rmSync,
   writeFileSync,
 } from 'node:fs';
@@ -47,37 +48,55 @@ const SYNC_ENTRIES = [
   'skills',
 ];
 
+const FORBIDDEN_HOST_ENTRIES = ['rules', 'skills', 'AGENTS.md', 'GEMINI.md'];
+
 function sha256(buf) {
   return createHash('sha256').update(buf).digest('hex');
 }
 
-function collectRelativeFiles(baseDir) {
-  const map = new Map();
+function collectRelativeEntries(baseDir) {
+  const files = new Map();
+  const dirs = new Set();
   for (const entry of SYNC_ENTRIES) {
     const full = path.join(baseDir, entry);
     if (!existsSync(full)) continue;
-    walkEntry(baseDir, full, map);
+    walkEntry(baseDir, full, files, dirs);
   }
-  return map;
+  return { files, dirs };
 }
 
-function walkEntry(rootDir, target, map) {
+function walkEntry(rootDir, target, files, dirs) {
   let entries;
   try {
     entries = readdirSync(target, { withFileTypes: true });
   } catch {
     const rel = path.relative(rootDir, target).replace(/\\/g, '/');
-    map.set(rel, readFileSync(target));
+    files.set(rel, readFileSync(target));
     return;
   }
+  const relDir = path.relative(rootDir, target).replace(/\\/g, '/');
+  if (relDir) dirs.add(relDir);
   for (const ent of entries) {
     const child = path.join(target, ent.name);
     if (ent.isDirectory()) {
-      walkEntry(rootDir, child, map);
+      walkEntry(rootDir, child, files, dirs);
     } else if (ent.isFile()) {
       const rel = path.relative(rootDir, child).replace(/\\/g, '/');
-      map.set(rel, readFileSync(child));
+      files.set(rel, readFileSync(child));
     }
+  }
+}
+
+function pruneEmptyDirsBottomUp(baseDir, extraDirs) {
+  const sorted = Array.from(extraDirs).sort((a, b) => b.length - a.length);
+  for (const rel of sorted) {
+    const full = path.join(baseDir, rel);
+    if (!existsSync(full)) continue;
+    try {
+      if (readdirSync(full).length === 0) {
+        rmdirSync(full);
+      }
+    } catch {}
   }
 }
 
@@ -88,21 +107,48 @@ function main() {
     return;
   }
 
-  const srcFiles = collectRelativeFiles(WORKSPACE_ROOT);
-  const dstFiles = existsSync(HOST_DIR) ? collectRelativeFiles(HOST_DIR) : new Map();
+  const src = collectRelativeEntries(WORKSPACE_ROOT);
+  const dst = existsSync(HOST_DIR)
+    ? collectRelativeEntries(HOST_DIR)
+    : { files: new Map(), dirs: new Set() };
 
-  const diffs = [];
-  for (const [rel, srcBuf] of srcFiles.entries()) {
-    const dstBuf = dstFiles.get(rel);
-    if (!dstBuf) {
-      diffs.push(`+ missing in host: ${rel}`);
-    } else if (sha256(srcBuf) !== sha256(dstBuf)) {
-      diffs.push(`~ modified: ${rel}`);
+  for (const [rel, srcBuf] of src.files.entries()) {
+    if (srcBuf.length >= 20480) {
+      console.error(`[sync_host] 拦截超限文件 (${srcBuf.length} B >= 20480 B): ${rel}`);
+      process.exit(1);
     }
   }
-  for (const rel of dstFiles.keys()) {
-    if (!srcFiles.has(rel)) {
-      diffs.push(`- extra in host: ${rel}`);
+
+  const diffs = [];
+  const toWrite = [];
+  for (const [rel, srcBuf] of src.files.entries()) {
+    const dstBuf = dst.files.get(rel);
+    if (!dstBuf) {
+      diffs.push(`+ missing in host: ${rel}`);
+      toWrite.push([rel, srcBuf]);
+    } else if (sha256(srcBuf) !== sha256(dstBuf)) {
+      diffs.push(`~ modified: ${rel}`);
+      toWrite.push([rel, srcBuf]);
+    }
+  }
+  for (const rel of dst.files.keys()) {
+    if (!src.files.has(rel)) {
+      diffs.push(`- extra file in host: ${rel}`);
+    }
+  }
+  const extraDirs = new Set();
+  for (const relDir of dst.dirs) {
+    if (!src.dirs.has(relDir)) {
+      extraDirs.add(relDir);
+      diffs.push(`- extra dir in host: ${relDir}`);
+    }
+  }
+  const forbiddenFound = [];
+  for (const fb of FORBIDDEN_HOST_ENTRIES) {
+    const fbPath = path.join(HOST_DIR, fb);
+    if (existsSync(fbPath)) {
+      forbiddenFound.push(fb);
+      if (!extraDirs.has(fb)) diffs.push(`! forbidden entry in host: ${fb}`);
     }
   }
 
@@ -113,41 +159,35 @@ function main() {
       process.exit(1);
     }
     console.log(
-      `[sync_host] OK: 工作区与宿主目录 ${srcFiles.size} 个文件 SHA-256 完全一致 (${HOST_DIR})`
+      `[sync_host] OK: 工作区与宿主目录 ${src.files.size} 个文件 SHA-256 与目录结构完全一致 (${HOST_DIR})`
     );
     return;
   }
 
-  for (const [rel, srcBuf] of srcFiles.entries()) {
-    if (srcBuf.length >= 20480) {
-      console.error(`[sync_host] 拦截超限文件 (${srcBuf.length} B >= 20480 B): ${rel}`);
-      process.exit(1);
-    }
-  }
-
   mkdirSync(HOST_DIR, { recursive: true });
-  for (const [rel, srcBuf] of srcFiles.entries()) {
+  for (const [rel, srcBuf] of toWrite) {
     const dstPath = path.join(HOST_DIR, rel);
     mkdirSync(path.dirname(dstPath), { recursive: true });
-    const tmpPath = `${dstPath}.${process.pid}.tmp`;
-    writeFileSync(tmpPath, srcBuf);
-    renameSync(tmpPath, dstPath);
+    const tmpPath = `${dstPath}.${process.pid}.${Date.now()}.tmp`;
+    try {
+      writeFileSync(tmpPath, srcBuf);
+      renameSync(tmpPath, dstPath);
+    } finally {
+      rmSync(tmpPath, { force: true });
+    }
   }
-  for (const rel of dstFiles.keys()) {
-    if (!srcFiles.has(rel)) {
+  for (const rel of dst.files.keys()) {
+    if (!src.files.has(rel)) {
       rmSync(path.join(HOST_DIR, rel), { force: true });
     }
   }
-  for (const entry of SYNC_ENTRIES) {
-    const srcEntry = path.join(WORKSPACE_ROOT, entry);
-    const dstEntry = path.join(HOST_DIR, entry);
-    if (!existsSync(srcEntry) && existsSync(dstEntry)) {
-      rmSync(dstEntry, { recursive: true, force: true });
-    }
+  pruneEmptyDirsBottomUp(HOST_DIR, extraDirs);
+  for (const fb of forbiddenFound) {
+    rmSync(path.join(HOST_DIR, fb), { recursive: true, force: true });
   }
 
   console.log(
-    `[sync_host] 已同步 ${srcFiles.size} 个文件 (变更 ${diffs.length} 项) -> ${HOST_DIR}`
+    `[sync_host] 已同步 ${src.files.size} 个文件 (写入 ${toWrite.length} 项, 总变更 ${diffs.length} 项) -> ${HOST_DIR}`
   );
 }
 

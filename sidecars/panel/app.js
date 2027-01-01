@@ -11,6 +11,9 @@ let currentSnapshot = null;
 let shortcutEnabled = false;
 let toastTimer = null;
 let mutationSeq = 0;
+let applySeq = 0;
+let pollInFlight = false;
+let pollTimer = null;
 
 const el = (id) => document.getElementById(id);
 
@@ -20,10 +23,11 @@ function showToast(msg, isError = false) {
   box.setAttribute('role', isError ? 'alert' : 'status');
   box.setAttribute('aria-live', isError ? 'assertive' : 'polite');
   box.textContent = msg;
-  box.style.color = isError ? '#ef4444' : '';
+  box.dataset.error = isError ? 'true' : 'false';
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     box.textContent = '';
+    box.dataset.error = 'false';
   }, 2800);
 }
 
@@ -250,11 +254,16 @@ function renderSnapshot(snap) {
 }
 
 async function patchState(patch, toastText = '配置已保存') {
+  const reqApply = ++applySeq;
+  const expectedMut = mutationSeq + 1;
   try {
     const snap = await apiCall('/api/state', 'POST', patch);
-    renderSnapshot(snap);
+    if (reqApply === applySeq && mutationSeq === expectedMut) {
+      renderSnapshot(snap);
+    }
     if (toastText) showToast(toastText);
   } catch (err) {
+    if (currentSnapshot) renderSnapshot(currentSnapshot);
     showToast(err.message, true);
   }
 }
@@ -272,15 +281,20 @@ function bindEvents() {
   document.querySelectorAll('[data-scope]').forEach((btn) => {
     btn.addEventListener('click', async () => {
       const scopeMode = btn.dataset.scope;
+      const reqApply = ++applySeq;
+      const expectedMut = mutationSeq + 1;
       try {
         const snap = await apiCall('/api/scope', 'POST', { scopeMode });
-        renderSnapshot(snap);
+        if (reqApply === applySeq && mutationSeq === expectedMut) {
+          renderSnapshot(snap);
+        }
         showToast(
           scopeMode === 'session'
             ? '已切为单会话独立隔离（不污染其它对话）'
             : '已切为全局共享模式（对所有对话生效）'
         );
       } catch (err) {
+        if (currentSnapshot) renderSnapshot(currentSnapshot);
         showToast(err.message, true);
       }
     });
@@ -365,40 +379,78 @@ function bindEvents() {
     });
   });
 
-  el('btnReanchor').addEventListener('click', async () => {
+  const reanchorBtn = el('btnReanchor');
+  reanchorBtn.addEventListener('click', async () => {
+    if (reanchorBtn.disabled) return;
+    reanchorBtn.disabled = true;
+    reanchorBtn.setAttribute('aria-busy', 'true');
+    const reqApply = ++applySeq;
+    const expectedMut = mutationSeq + 1;
     try {
       const snap = await apiCall('/api/reanchor', 'POST');
-      renderSnapshot(snap);
+      if (reqApply === applySeq && mutationSeq === expectedMut) {
+        renderSnapshot(snap);
+      }
       showToast(`已标记本会话下一轮强制重锚 (#${snap.state.forceReanchorSeq})`);
     } catch (err) {
+      if (currentSnapshot) renderSnapshot(currentSnapshot);
       showToast(err.message, true);
+    } finally {
+      reanchorBtn.disabled = false;
+      reanchorBtn.removeAttribute('aria-busy');
     }
   });
 
-  el('btnCdpSync').addEventListener('click', async () => {
+  const cdpSyncBtn = el('btnCdpSync');
+  cdpSyncBtn.addEventListener('click', async () => {
+    if (cdpSyncBtn.disabled) return;
+    cdpSyncBtn.disabled = true;
+    cdpSyncBtn.setAttribute('aria-busy', 'true');
+    const reqApply = ++applySeq;
+    const seqMut = mutationSeq;
     try {
       const snap = await apiCall('/api/cdp-sync', 'POST', {}, { isReadOnly: true });
-      renderSnapshot(snap);
+      if (reqApply === applySeq && mutationSeq === seqMut) {
+        renderSnapshot(snap);
+      }
       showToast(`CDP 同步完成 (${snap.cdp.connectedWindows} 个聊天视图)`);
     } catch (err) {
       showToast(err.message, true);
+    } finally {
+      cdpSyncBtn.disabled = false;
+      cdpSyncBtn.removeAttribute('aria-busy');
     }
   });
 
-  el('btnCdpShortcut').addEventListener('click', async () => {
+  const shortcutBtn = el('btnCdpShortcut');
+  shortcutBtn.addEventListener('click', async () => {
+    if (shortcutBtn.disabled) return;
+    shortcutBtn.disabled = true;
+    shortcutBtn.setAttribute('aria-busy', 'true');
     try {
       const mode = shortcutEnabled ? 'undo' : 'enable';
       const res = await apiCall('/api/cdp-shortcut', 'POST', { mode });
       const list = res.result?.shortcuts || [];
+      const errors = list.filter((s) => s && s.error);
       shortcutEnabled = list.length > 0 && list.every((s) => s.enabled);
       if (currentSnapshot) renderSnapshot(currentSnapshot);
-      showToast(
-        mode === 'enable'
-          ? `已更新 ${list.length} 个快捷方式（下次启动自动开启 CDP）`
-          : '已移除快捷方式调试参数'
-      );
+      if (list.length === 0) {
+        showToast('未找到 Antigravity 快捷方式（桌面/开始菜单/任务栏）', true);
+      } else if (errors.length > 0) {
+        const firstErr = String(errors[0].error || '写入权限不足');
+        showToast(`快捷方式修改失败 (${errors.length}/${list.length})：${firstErr}`, true);
+      } else {
+        showToast(
+          mode === 'enable'
+            ? `已更新 ${list.length} 个快捷方式（下次启动自动开启 CDP）`
+            : '已移除快捷方式调试参数'
+        );
+      }
     } catch (err) {
       showToast(err.message, true);
+    } finally {
+      shortcutBtn.disabled = false;
+      shortcutBtn.removeAttribute('aria-busy');
     }
   });
 
@@ -462,20 +514,29 @@ function bindEvents() {
 }
 
 async function pollStateSafely() {
-  const seqBefore = mutationSeq;
+  if (pollInFlight) return;
+  pollInFlight = true;
+  const seqMut = mutationSeq;
+  const seqApply = applySeq;
   try {
     const snap = await apiCall('/api/state', 'GET');
-    if (mutationSeq === seqBefore) {
+    if (mutationSeq === seqMut && applySeq === seqApply) {
       renderSnapshot(snap);
     }
-  } catch {}
+  } catch {} finally {
+    pollInFlight = false;
+  }
 }
 
 async function boot() {
   bindEvents();
+  const reqApply = ++applySeq;
+  const seqMut = mutationSeq;
   try {
     const snap = await apiCall('/api/state', 'GET');
-    renderSnapshot(snap);
+    if (reqApply === applySeq && mutationSeq === seqMut) {
+      renderSnapshot(snap);
+    }
     void refreshShortcutStatus();
   } catch (err) {
     showToast(`初始化失败: ${err.message}`, true);
@@ -491,13 +552,20 @@ async function boot() {
     }
   });
 
-  setInterval(() => {
+  pollTimer = setInterval(() => {
     if (document.hidden || window.innerWidth === 0) {
       if (window.innerWidth === 0) wasCollapsed = true;
       return;
     }
     void pollStateSafely();
   }, 4000);
+
+  window.addEventListener('pagehide', () => {
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  });
 }
 
 void boot();

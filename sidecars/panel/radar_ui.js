@@ -12,13 +12,41 @@ function fmtNum(v, withSign = false) {
 }
 
 function formatTokenSourceBadge(tokenSource, radarKey) {
-  if (String(tokenSource || '').startsWith('api_')) {
+  const src = String(tokenSource || '');
+  if (src === 'api_live' || src === 'api_cached') {
     return 'Key 精确分词';
+  }
+  if (
+    src.startsWith('api_http_') ||
+    src === 'api_timeout_fallback' ||
+    src === 'api_bad_payload'
+  ) {
+    return 'Key 异常·已回退本地';
   }
   if (radarKey?.configured) {
     return `Key 已配 (${radarKey.maskedHint})`;
   }
   return '本地分词';
+}
+
+function formatHistoryPillValue(item) {
+  const sig = String(item?.signal || '');
+  if (sig === 'first_turn_ok') return '首轮';
+  if (sig === 'sonar_triggered') return 'Sonar';
+  if (sig === 'reverted_or_compacted' || sig === 'recovered_from_419') return '回落';
+  if (
+    sig === 'tool_or_skill_exempt' ||
+    sig === 'media_exempt' ||
+    sig === 'context_spike_exempt'
+  ) {
+    return '豁免';
+  }
+  if (item?.residual !== null && item?.residual !== undefined) {
+    return `${fmtNum(item.residual, true)}t`;
+  }
+  if (sig === 'stream_cutoff') return '断尾';
+  if (sig === 'thinking_quota_exhausted') return '配额';
+  return '豁免';
 }
 
 function renderHistoryStrip(historyList) {
@@ -27,19 +55,16 @@ function renderHistoryStrip(historyList) {
   const items = Array.isArray(historyList) ? historyList : [];
   if (items.length === 0) {
     box.hidden = true;
-    box.innerHTML = '';
+    box.replaceChildren();
     return;
   }
   box.hidden = false;
-  box.innerHTML = '';
+  box.replaceChildren();
   for (const item of items) {
     const pill = document.createElement('span');
     pill.className = 'rh-pill';
     pill.dataset.level = item.level || 'ok';
-    const resStr =
-      item.residual !== null && item.residual !== undefined
-        ? `${fmtNum(item.residual, true)}t`
-        : '豁免';
+    const resStr = formatHistoryPillValue(item);
     pill.textContent = `#${item.stepIdx} ${resStr}`;
     pill.title = `${item.label || item.signal} | ΔP=${fmtNum(item.deltaP, true)}t | 思考=${fmtNum(item.thinkingTokens)}t`;
     box.appendChild(pill);
@@ -157,23 +182,33 @@ function bindRadarEvents({ apiCall, patchState, renderSnapshot, showToast }) {
     );
   });
 
-  el('btnRadarScan')?.addEventListener('click', async () => {
+  const scanBtn = el('btnRadarScan');
+  scanBtn?.addEventListener('click', async () => {
+    if (scanBtn.disabled) return;
+    scanBtn.disabled = true;
     try {
-      const snap = await apiCall('/api/radar/scan', 'POST', {}, { isReadOnly: true });
+      const snap = await apiCall('/api/radar/scan', 'POST', {});
       renderSnapshot(snap);
       showToast(`雷达扫描完成：${snap.radar?.label || '已更新'}`);
     } catch (err) {
       showToast(err.message, true);
+    } finally {
+      scanBtn.disabled = false;
     }
   });
 
-  el('btnRadarManualMitigate')?.addEventListener('click', async () => {
+  const manualBtn = el('btnRadarManualMitigate');
+  manualBtn?.addEventListener('click', async () => {
+    if (manualBtn.disabled) return;
+    manualBtn.disabled = true;
     try {
       const snap = await apiCall('/api/radar/mitigate', 'POST');
       renderSnapshot(snap);
       showToast('已执行一键对冲配置切换');
     } catch (err) {
       showToast(err.message, true);
+    } finally {
+      manualBtn.disabled = false;
     }
   });
 
@@ -182,25 +217,33 @@ function bindRadarEvents({ apiCall, patchState, renderSnapshot, showToast }) {
     if (drawer) drawer.hidden = !drawer.hidden;
   });
 
-  el('btnSaveRadarKey')?.addEventListener('click', async () => {
+  const saveKeyBtn = el('btnSaveRadarKey');
+  saveKeyBtn?.addEventListener('click', async () => {
+    if (saveKeyBtn.disabled) return;
     const input = el('inputRadarKey');
     const val = (input?.value || '').trim();
     if (!val) {
       showToast('请输入有效的 AI Studio API Key，或点击清除', true);
       return;
     }
+    saveKeyBtn.disabled = true;
     try {
       const snap = await apiCall('/api/radar/key', 'POST', { apiKey: val });
       input.value = '';
-      el('radarKeyDrawer').hidden = true;
+      if (el('radarKeyDrawer')) el('radarKeyDrawer').hidden = true;
       renderSnapshot(snap);
       showToast(`校准 Key 已隔离保存 (${snap.radarKey?.maskedHint || ''})`);
     } catch (err) {
       showToast(err.message, true);
+    } finally {
+      saveKeyBtn.disabled = false;
     }
   });
 
-  el('btnClearRadarKey')?.addEventListener('click', async () => {
+  const clearKeyBtn = el('btnClearRadarKey');
+  clearKeyBtn?.addEventListener('click', async () => {
+    if (clearKeyBtn.disabled) return;
+    clearKeyBtn.disabled = true;
     try {
       const snap = await apiCall('/api/radar/key', 'POST', { apiKey: '' });
       if (el('inputRadarKey')) el('inputRadarKey').value = '';
@@ -208,6 +251,8 @@ function bindRadarEvents({ apiCall, patchState, renderSnapshot, showToast }) {
       showToast('已清除校准 Key，恢复纯本地分词估算');
     } catch (err) {
       showToast(err.message, true);
+    } finally {
+      clearKeyBtn.disabled = false;
     }
   });
 }

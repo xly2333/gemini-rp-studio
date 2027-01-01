@@ -183,7 +183,7 @@ function isEligibleChatTarget(target) {
   if (!target || typeof target !== 'object') return false;
   if (!['page', 'webview', 'iframe'].includes(target.type)) return false;
   if (!target.webSocketDebuggerUrl) return false;
-  const url = String(target.url || '').trim();
+  const url = String(target.url || '').trim().toLowerCase();
   if (
     !url ||
     url === 'about:blank' ||
@@ -206,6 +206,7 @@ export class CdpCleanerDaemon {
     this.pollIntervalMs = pollIntervalMs;
     this.timer = null;
     this.syncInFlight = null;
+    this.pendingOverride = null;
     this.negativePortCache = new Map();
     this.status = {
       portStatus: 'idle',
@@ -220,9 +221,9 @@ export class CdpCleanerDaemon {
 
   start() {
     if (this.timer) return;
-    void this.syncNow();
+    void this.syncNow().catch(() => {});
     this.timer = setInterval(() => {
-      void this.syncNow();
+      void this.syncNow().catch(() => {});
     }, this.pollIntervalMs);
     this.timer.unref?.();
   }
@@ -239,14 +240,45 @@ export class CdpCleanerDaemon {
   }
 
   async syncNow(overrideDelimiter, overrideEnabled, overrideDecoratorEnabled) {
+    const hasOverride =
+      overrideDelimiter !== undefined ||
+      overrideEnabled !== undefined ||
+      overrideDecoratorEnabled !== undefined;
     if (this.syncInFlight) {
+      if (hasOverride) {
+        this.pendingOverride = {
+          delimiter:
+            overrideDelimiter !== undefined
+              ? overrideDelimiter
+              : this.pendingOverride?.delimiter,
+          enabled:
+            overrideEnabled !== undefined
+              ? overrideEnabled
+              : this.pendingOverride?.enabled,
+          decoratorEnabled:
+            overrideDecoratorEnabled !== undefined
+              ? overrideDecoratorEnabled
+              : this.pendingOverride?.decoratorEnabled,
+        };
+      }
       return this.syncInFlight;
     }
-    this.syncInFlight = this._runSync(
-      overrideDelimiter,
-      overrideEnabled,
-      overrideDecoratorEnabled
-    ).finally(() => {
+    this.syncInFlight = (async () => {
+      let nextDelim = overrideDelimiter;
+      let nextEnabled = overrideEnabled;
+      let nextDecorator = overrideDecoratorEnabled;
+      let result = null;
+      while (true) {
+        result = await this._runSync(nextDelim, nextEnabled, nextDecorator);
+        if (!this.pendingOverride) break;
+        const pending = this.pendingOverride;
+        this.pendingOverride = null;
+        nextDelim = pending.delimiter;
+        nextEnabled = pending.enabled;
+        nextDecorator = pending.decoratorEnabled;
+      }
+      return result;
+    })().finally(() => {
       this.syncInFlight = null;
     });
     return this.syncInFlight;

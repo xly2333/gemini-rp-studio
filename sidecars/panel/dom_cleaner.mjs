@@ -1,5 +1,5 @@
 /**
- * 浏览器端幂等 DOM 隐身清洗与干净复制引擎 (v2 - 支持宿主流式跨 SPAN 分片实时清洗)。
+ * 浏览器端幂等 DOM 隐身清洗与干净复制引擎 (v3 - 跨 SPAN 实时清洗、块级保换行复制与按需断监听)。
  *
  * 背景：Antigravity 2.43.1 流式输出中文段落时，前端 Stagger 组件会用 Intl.Segmenter("word")
  * 将标点逐字符拆成独立 <span>@</span><span>@</span>，待整段流式结束 settled 后才合并回单文本节点。
@@ -131,6 +131,19 @@ export function installDomCleanerInWindow(
     'UL',
   ]);
 
+  const DOUBLE_BREAK_BLOCKS = new Set([
+    'P',
+    'H1',
+    'H2',
+    'H3',
+    'H4',
+    'H5',
+    'H6',
+    'BLOCKQUOTE',
+    'PRE',
+    'HR',
+  ]);
+
   const initDelims = normalizeDelims(initialDelimiter, extraDelimiters);
   const initRe = buildRegexes(initDelims.list);
 
@@ -142,6 +155,7 @@ export function installDomCleanerInWindow(
     regex: initRe.matchRe,
     quickRe: initRe.quickRe,
     observer: null,
+    observing: false,
   };
 
   function isSelfProtectedElement(el) {
@@ -191,17 +205,18 @@ export function installDomCleanerInWindow(
   }
 
   function cleanInlineRun(textNodes) {
-    if (!api.enabled || textNodes.length === 0) return;
+    if (!api.enabled || textNodes.length === 0) return false;
     if (textNodes.length === 1) {
       const single = textNodes[0];
       const raw = single.nodeValue || '';
-      if (!raw || !api.quickRe.test(raw)) return;
+      if (!raw || !api.quickRe.test(raw)) return false;
       api.regex.lastIndex = 0;
       const cleaned = raw.replace(api.regex, '');
       if (cleaned !== raw) {
         single.nodeValue = cleaned;
+        return true;
       }
-      return;
+      return false;
     }
 
     let fullText = '';
@@ -214,7 +229,7 @@ export function installDomCleanerInWindow(
       fullText += val;
       segments.push({ node: n, start, end: fullText.length, text: val });
     }
-    if (!fullText || !api.quickRe.test(fullText)) return;
+    if (!fullText || !api.quickRe.test(fullText)) return false;
 
     api.regex.lastIndex = 0;
     const removals = [];
@@ -226,8 +241,9 @@ export function installDomCleanerInWindow(
       }
       removals.push([match.index, match.index + match[0].length]);
     }
-    if (removals.length === 0) return;
+    if (removals.length === 0) return false;
 
+    let mutated = false;
     let remIdx = 0;
     for (let i = 0; i < segments.length; i += 1) {
       const seg = segments[i];
@@ -240,6 +256,7 @@ export function installDomCleanerInWindow(
       if (removals[remIdx][0] <= seg.start && removals[remIdx][1] >= seg.end) {
         if (seg.text !== '') {
           seg.node.nodeValue = '';
+          mutated = true;
         }
         continue;
       }
@@ -262,28 +279,32 @@ export function installDomCleanerInWindow(
       }
       if (out !== seg.text) {
         seg.node.nodeValue = out;
+        mutated = true;
       }
     }
+    return mutated;
   }
 
   function scanSubtree(root) {
-    if (!api.enabled || !root) return;
+    if (!api.enabled || !root) return false;
     if (root.nodeType === 3) {
       const block = findInlineBlockRoot(root);
       if (block) {
-        scanSubtree(block);
-      } else if (!isProtectedNode(root)) {
-        cleanInlineRun([root]);
+        return scanSubtree(block);
       }
-      return;
+      if (!isProtectedNode(root)) {
+        return cleanInlineRun([root]);
+      }
+      return false;
     }
-    if (root.nodeType !== 1 && root.nodeType !== 9 && root.nodeType !== 11) return;
-    if (root.nodeType === 1 && isProtectedNode(root)) return;
+    if (root.nodeType !== 1 && root.nodeType !== 9 && root.nodeType !== 11) return false;
+    if (root.nodeType === 1 && isProtectedNode(root)) return false;
 
+    let anyMutated = false;
     let currentRun = [];
     const flush = () => {
       if (currentRun.length > 0) {
-        cleanInlineRun(currentRun);
+        if (cleanInlineRun(currentRun)) anyMutated = true;
         currentRun = [];
       }
     };
@@ -324,6 +345,51 @@ export function installDomCleanerInWindow(
 
     visit(root);
     flush();
+    return anyMutated;
+  }
+
+  function serializePlainPreservingBlocks(root) {
+    let out = '';
+    const ensureBreak = (count) => {
+      if (!out) return;
+      let trailing = 0;
+      for (let i = out.length - 1; i >= 0 && out[i] === '\n'; i -= 1) {
+        trailing += 1;
+      }
+      if (trailing < count) {
+        out += '\n'.repeat(count - trailing);
+      }
+    };
+
+    const walk = (node, isTopWrapper) => {
+      if (!node) return;
+      if (node.nodeType === 3) {
+        out += node.nodeValue || '';
+        return;
+      }
+      if (node.nodeType !== 1 && node.nodeType !== 11) return;
+      const tag = node.nodeType === 1 && node.tagName ? node.tagName.toUpperCase() : '';
+      if (tag === 'BR') {
+        out += '\n';
+        return;
+      }
+      if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'NOSCRIPT' || tag === 'TEMPLATE') {
+        return;
+      }
+      const isBlock = !isTopWrapper && BLOCK_BOUNDARY_TAGS.has(tag);
+      const breakCount = DOUBLE_BREAK_BLOCKS.has(tag) ? 2 : 1;
+      if (isBlock) ensureBreak(breakCount);
+      const children = node.childNodes;
+      if (children) {
+        for (let i = 0; i < children.length; i += 1) {
+          walk(children[i], false);
+        }
+      }
+      if (isBlock) ensureBreak(breakCount);
+    };
+
+    walk(root, true);
+    return out.replace(/\n+$/, '');
   }
 
   function cleanCopyPayload(rawText, contextNode = null) {
@@ -337,10 +403,23 @@ export function installDomCleanerInWindow(
   function onCopy(ev) {
     if (!api.enabled) return;
     const active = doc.activeElement;
-    if (active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT')) {
+    if (active) {
+      const activeTag = active.tagName ? active.tagName.toUpperCase() : '';
+      if (
+        activeTag === 'TEXTAREA' ||
+        activeTag === 'INPUT' ||
+        active.isContentEditable === true ||
+        (active.nodeType === 1 && isProtectedNode(active))
+      ) {
+        return;
+      }
+    }
+    const composedFirst =
+      typeof ev.composedPath === 'function' ? ev.composedPath()[0] : null;
+    if (composedFirst && composedFirst.nodeType === 1 && isProtectedNode(composedFirst)) {
       return;
     }
-    if (ev.target && isProtectedNode(ev.target)) {
+    if (ev.target && ev.target.nodeType === 1 && isProtectedNode(ev.target)) {
       return;
     }
     const sel = typeof win.getSelection === 'function' ? win.getSelection() : null;
@@ -358,6 +437,7 @@ export function installDomCleanerInWindow(
     if (ev.clipboardData && typeof ev.clipboardData.setData === 'function') {
       let cleanedPlain = '';
       let cleanedHtml = '';
+      let handledDom = false;
       if (
         typeof sel.rangeCount === 'number' &&
         sel.rangeCount > 0 &&
@@ -366,21 +446,29 @@ export function installDomCleanerInWindow(
       ) {
         try {
           const box = doc.createElement('div');
+          let beforeTotalText = '';
           for (let i = 0; i < sel.rangeCount; i += 1) {
             const frag = sel.getRangeAt(i).cloneContents();
-            if (frag) box.appendChild(frag);
+            if (frag) {
+              beforeTotalText += frag.textContent || '';
+              box.appendChild(frag);
+            }
           }
-          scanSubtree(box);
+          const mutated = scanSubtree(box);
+          const afterTotalText = box.textContent || '';
+          handledDom = true;
+          if (!mutated && beforeTotalText === afterTotalText) {
+            return;
+          }
           cleanedHtml = typeof box.innerHTML === 'string' ? box.innerHTML : '';
-          cleanedPlain = typeof box.innerText === 'string' && box.innerText
-            ? box.innerText
-            : box.textContent || '';
+          cleanedPlain = serializePlainPreservingBlocks(box);
         } catch {}
       }
-      if (!cleanedPlain) {
+      if (!handledDom) {
         api.regex.lastIndex = 0;
         cleanedPlain = selectedText.replace(api.regex, '');
       }
+      if (!cleanedPlain && cleanedPlain !== '') return;
       ev.clipboardData.setData('text/plain', cleanedPlain);
       if (cleanedHtml) {
         try {
@@ -392,6 +480,22 @@ export function installDomCleanerInWindow(
   }
 
   doc.addEventListener('copy', onCopy, true);
+
+  function startObserving() {
+    if (!api.observer || api.observing || !doc.documentElement) return;
+    api.observer.observe(doc.documentElement, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+    });
+    api.observing = true;
+  }
+
+  function stopObserving() {
+    if (!api.observer || !api.observing) return;
+    api.observer.disconnect();
+    api.observing = false;
+  }
 
   if (typeof win.MutationObserver === 'function') {
     api.observer = new win.MutationObserver((mutations) => {
@@ -429,11 +533,9 @@ export function installDomCleanerInWindow(
         }
       }
     });
-    api.observer.observe(doc.documentElement, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-    });
+    if (api.enabled) {
+      startObserving();
+    }
   }
 
   api.scanNow = () => scanSubtree(doc.body || doc.documentElement);
@@ -448,12 +550,15 @@ export function installDomCleanerInWindow(
     api.regex = res.matchRe;
     api.quickRe = res.quickRe;
     if (api.enabled) {
+      startObserving();
       api.scanNow();
+    } else {
+      stopObserving();
     }
   };
   api.destroy = () => {
     api.enabled = false;
-    if (api.observer) api.observer.disconnect();
+    stopObserving();
     doc.removeEventListener('copy', onCopy, true);
     delete win.__rpStudioCleaner;
   };

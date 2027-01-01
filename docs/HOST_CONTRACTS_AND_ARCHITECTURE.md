@@ -34,7 +34,7 @@
 
 ### 1. `hooks.json` 必须位于插件根目录 & 根目录禁放 `AGENTS.md` / `GEMINI.md`
 - 包含 `plugin.json` 的 Antigravity 原生插件**不会**执行 Claude/Gemini CLI 扩展导入时的目录搬运，加载器只读取 `<plugin_dir>/hooks.json`。若放在 `hooks/hooks.json` 会被静默跳过。
-- **插件根目录禁放 `AGENTS.md` / `GEMINI.md`**：`agy plugin validate --strict` 会对插件根目录下的 `AGENTS.md` 报 `⚠ never loaded: plugins load rules only from rules/` 警告导致严格模式失败；而若放入 `rules/AGENTS.md`，它会在插件启用期间作为全局 `always_on` 规则注入用户所有对话，破坏 `Tech` 模式 0 Token 零打扰承诺。因此本工程的开发规范固定存放在 `docs/ENGINEERING_RULES.md`。
+- **插件根目录禁放 `AGENTS.md` / `GEMINI.md` / `rules/` / `skills/`**：`agy plugin validate --strict` 会对插件根目录下的 `AGENTS.md` 报 `⚠ never loaded: plugins load rules only from rules/` 警告导致严格模式失败；放入 `rules/AGENTS.md` 会无条件注入所有对话，放入 `skills/` 会常驻占用默认上下文与 `/` 菜单。本工程开发规范固定存于 `docs/ENGINEERING_RULES.md`，桌面端统一走右侧原生面板零延迟零 Token 操控。
 - 命令工作目录（CWD）固定为包含 `hooks.json` 的插件根目录；内部文件读取仍统一基于 `import.meta.url` 定位 `PLUGIN_ROOT`，确保任意目录下手动调用均不报错。
 
 ### 2. `PreInvocation` 触发频次与 `invocationNum === 0` 防抖铁律
@@ -98,8 +98,8 @@
 侧边栏既可能停靠在 `320px` 窄边栏，也可能被拉宽至 `800px–1400px` 分屏工作台。`styles.css` 在 `.shell`（`container-name: shell`）与 `.panel-block`（`container-name: card`）上启用 `container-type: inline-size`：
 - `< 480px`：单列紧凑纵向流；
 - `480px – 679px`：卡片内 `.switch-list` 自动展开为双列开关网格；
-- `680px – 1059px`：**左右双栏分屏**（左栏控制卡，右栏 `position: sticky` 常驻大尺寸实时预览与词库编辑器，高度自动撑满 `calc(100dvh - 170px)`）；
-- `>= 1060px`：**左（核心模式/插桩/软过审）· 中（RP Full 子模块/CDP）· 右（大屏预览/词库编辑）三栏全景铺满**。
+- `680px – 1059px`：**左右双栏分屏**（左栏控制卡，右栏 `position: sticky` 常驻 4 标签大尺寸工作台：实时预览 / 词库微调 / 便签预设 / 主代理工坊）；
+- `>= 1060px`：**左（核心模式/插桩/软过审）· 中（RP Full 子模块/CDP）· 右（4 标签大屏工作台）三栏全景铺满**。
 - 明暗主题遵循 Modern Web Guidance：`<meta name="color-scheme" content="light dark">` + `:root` `color-scheme: light dark` + `@media (prefers-color-scheme: dark)` 回退 + `light-dark()` 双色令牌。
 
 ---
@@ -138,22 +138,12 @@
 
 ---
 
-## 六、零全局规则纯净扮演主代理 (`agents/*.md`) 与零冲突卡片装饰 (`dom_decorator.mjs`)
+## 六、纯净扮演主代理、模型自适应与纯文本卡片装饰（精炼索引）
 
-1. **官方受支持方式卸载全局 `AGENTS.md`、MCP 与默认编码提示词（严禁抢占 `SetCloudCodeURL` 或改宿主文件）**：
-   - Antigravity `2.43.1` 原生支持在插件 `agents/` 目录打包 `mainAgent: true`、`subagent: false` 的主对话代理（安装后自动激活聊天输入框 `+` → `🤖 Agent` 选择菜单）：
-     - `excludeDefaultComponents: true`：剔除宿主默认编程系统提示词章节（Artifacts / Workflows / Coding Guidelines 等）与默认编码工具；
-     - `inheritCustomizations: false`：**物理跳过读取**全局 `C:\Users\Administrator\.gemini\config\AGENTS.md`（彻底消除“先给结论、越短越好”全局规则对文学描写的压制）与外部 25+ 编程 Skills；
-     - `inheritMcp: false`：不挂载任何 MCP 服务器 Schema；
-     - `hooks: ["../hooks.json"]`：显式保留 RP Studio 自身的 `PreInvocation` 差量注入钩子。
-   - 随包提供两档：`rp-pure`（`tools: []`，单轮净省 `~14,500 Tokens`）与 `rp-worldbook`（仅声明 `read_file`、`write_file`、`edit_file`，零常驻技能占用）。
-2. **`Carbon/Argon` vs `Neon` 真实底层模型识别（解决 `stdin.modelName === "auto"` 盲区）**：
+1. **`Carbon/Argon` vs `Neon` 真实底层模型识别（解决 `stdin.modelName === "auto"` 盲区）**：
    - 用户在 UI 选自动模型路由时，`PreInvocation` 收到的 `input.modelName` 常为 `"auto"`；`RadarEngine` 从 `GetCascadeTrajectoryGeneratorMetadata` 提取真实底层模型 ID（如 `gemini-4-neon-high`）并持久化至 `conv_states.json` 的 `detectedModels[convId]`，使 `pre_invoke.mjs` 在 `proseVariant: "auto"` 下精准为 `Neon` 装配 `<prose_novel>`、为 `Carbon/Argon` 装配 `<prose>`。
-3. **零 React 冲突的纯文本卡片装饰铁律（`sidecars/panel/dom_decorator.mjs` v1）**：
+2. **零 React 冲突的纯文本卡片装饰铁律（`sidecars/panel/dom_decorator.mjs` v1）**：
    - 严禁让模型直接输出内联 HTML/CSS（无酒馆 `promptOnly` 剥离机制会永久撑爆轨迹上下文），也严禁在前端用 `insertBefore` / `appendChild` 包裹聊天气泡内的 `<p>` 节点（会导致 React 流式切换阶段报 `NotFoundError: Failed to execute 'removeChild'`）；
-   - `dom_decorator.mjs` 仅在 `<head>` 挂载单条 `<style data-rp-decorator-style="true">`，并对非代码块内匹配 `[日期 | 时间 | 地点 | 天气 °C]` 或 `[💭 角色: 潜台词]` 的独立 `<p>` 设置 `data-rp-card="header|thought"` 属性，关闭开关时一键清除样式与属性。
-4. **`Antigravity 2.43.1 (stable)` 桌面端主代理无刷新切换契约（`sidecars/panel/cdp_agent_launcher.mjs` + `POST /api/launch-agent` + `ctl.mjs agent`）**：
-   - 公开稳定版桌面端前端配置中 `agentScriptsFeature.showSelector` 为 `false`（隐藏了 `+` 菜单内的智能体子项），但新建对话路由 `/` 原生保留 `?customSubagent=<name>` 参数，且内置 TanStack `BrowserHistory` 已包装 `window.history.pushState` 同步派发路由通知、挂载 `selected-agent-chip` 并持久化 `new-convo-selected-agent`（传 `?customSubagent=main` 即清空恢复默认主智能体）。
-5. **`rp-pure` 轨迹 `gen_metadata` 真实请求包拆解（首轮 `450 Tokens`）与 3 项宿主强制保留机制**：
-   - **真被 100% 剥离（0 字符残留）**：官方全部默认系统提示词段落（`<identity>`、`<guidelines>`、`<artifacts>`、`<work_efficiently>`、`<communication_style>` 等）、全局 `AGENTS.md`（`<user_rules>`）、25+ 个 `<skills>`、全部 `<mcp_servers>` 与 17 个工具；`systemPrompt` 仅剩 `rp-pure.md` 的 286 字节 `<Narrative Simulation Foundation>`。
-   - **宿主底层强制保留的 3 项**：① 保底工具 `manage_task` JSON Schema（约 `180 Tokens`，仅查后台异步任务句柄，无读写/终端权限，对文风 0 干扰）；② 每轮用户消息外层 XML 信封 `<USER_REQUEST>...</USER_REQUEST>` + `<ADDITIONAL_METADATA>The current local time is: ...</ADDITIONAL_METADATA>`（及切模型当轮的 `<USER_SETTINGS_CHANGE>`，约 `30–80 Tokens`，开启 `headerBar` 或设定剧情时间即可避免现实时间串戏）；③ 通道层安全扫描器（本地 `language_server` 静默 `sir_flash_lite` / `severe_internal_risks_agy` Sonar 旁路扫描与云端 `cloudcode-pa` 前置 `+55/+419` 分类器及流式输出扫描器，仍需配合 RP Studio 正向尾锚、`softMetaphor` 与 `Spacer`）。
+   - `dom_decorator.mjs` 仅在 `<head>` 挂载单条 `<style data-rp-decorator-style="true">`，并对非代码块内匹配日期/时间/气温特征的单行状态栏或 `[💭 角色: 潜台词]` 的独立 `<p>` 设置 `data-rp-card="header|thought"` 属性，停用时断开观察器并一键清除样式与属性。
+3. **纯净扮演主代理与主代理工坊底层契约**：
+   - `agents/{rp-pure,rp-worldbook}.md`、`~/.gemini/config/agents/*.md`、桌面稳定版 `showSelector: false` 下的 CDP `pushState` 启动机制、`GetSlashCommands` 漏 `AgentBasePath` 实测边界及首轮 `450 Tokens` 轨迹拆解已全部独立收口至 [`AGENT_STUDIO_GUIDE.md`](AGENT_STUDIO_GUIDE.md)。
