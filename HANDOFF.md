@@ -1,6 +1,6 @@
 # Gemini RP Studio 交接与零上下文 AI 接手台账 (`HANDOFF.md`)
 
-> **最后更新**：2027-01-01 · **版本**：`v1.5.0`（`68` 仓文件 / 同步 `67` 宿主文件；新增「主代理与初始上下文工坊 (Agent Studio)」第 4 工作台标签页、动态顶部主代理一键无刷新启动栏、本机初始上下文脱敏盘点引擎、`~/.gemini/config/agents/*.md` 安全编译与托管工厂、多模态发图雷达豁免与 `27/27` 正反向自检；实测 `rp-pure` 首轮云端输入降至 `450 Tokens`）。
+> **最后更新**：2027-01-01 · **版本**：`v1.5.2`（`69` 仓文件 / 同步 `68` 宿主文件；修复 Windows 盘符路径触发 `NTFS alternate data stream` / `AgentBasePath is not set` 导致自定义主代理 `rules`/`skills` 静默丢失的故障，新增 `scripts/agent_context_attach.mjs` 实现 `~/` 规范化、开启 `excludeDefaultComponents` 时的可逆 `<user_rules>`/`<skills>` 正文托管装配、内联规则一级标题自动降级防切裂 XML 及 YAML 多行块标量解析；全套 `28/28` 正反向自检全绿）。
 > **接手首读顺序**：① 本文件 `HANDOFF.md` → ② [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) → ③ [`docs/AGENT_STUDIO_GUIDE.md`](docs/AGENT_STUDIO_GUIDE.md) → ④ [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) → ⑤ [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md)。
 
 ---
@@ -37,9 +37,9 @@
 | `sidecars/panel/radar_secret.mjs` | 可选免费 AI Studio Key `0600` 原子隔离存储与 `:countTokens` | 原子写盘 + `0600`；内存 LRU **`128`** 条；外网 **`1.5s`** 超时无缝回退本地估算 |
 | `sidecars/panel/{radar_classifier,radar_engine}.mjs` | 第二层雷达：步进差分、真实底层模型捕获、12s 静默缓存与近 10 轮残差历史条 | 自动将 `GeneratorMetadata` 真实模型写入 `recordDetectedModel`；同 `lastStepIdx` 12s 内免重扫日志；`getSnapshot('')` 禁兜底首个会话防串台 |
 | `sidecars/panel/{index.html,styles.css,app.js,radar_ui.js,workbench_ui.js}` | 四档 `@container` 自适应三标签工作台 | 含纯净扮演主代理引导条、`Auto/Realism/Novel` 文风引擎切换、卡片美化开关及 14 词库在线微调校验 |
-| `scripts/{context_catalog,context_inventory,agent_factory}.mjs` | 本机初始上下文脱敏盘点、Token 预算估算与 `~/.gemini/config/agents/*.md` 安全编译托管工厂 | `collectContextInventory` 严格剥离 `env`/`headers` 密钥；后端落盘自动 `0o600` 本地装配单挂 MCP；拒绝覆盖保留名或非托管外部代理；测试走 `RP_STUDIO_GEMINI_DIR`/`RP_STUDIO_AGENTS_DIR` 物理隔离 |
+| `scripts/{context_catalog,context_inventory,agent_context_attach,agent_factory}.mjs` | 本机初始上下文脱敏盘点、Token 预算估算、Windows `~/` 路径与可逆规则/技能托管内联及 `~/.gemini/config/agents/*.md` 工厂 | `collectContextInventory` 严格剥离 `env`/`headers` 密钥；frontmatter 统一转 `~/` 防 Windows 盘符报错；`excludeDefaultComponents: true` 时自动托管内联 `<user_rules>`/`<skills>` 并支持无损往返；`readSkillMeta` 支持 YAML 多行块标量 |
 | `sidecars/panel/{agent_api,agent_inventory_ui,agent_studio_ui,agent_studio.css}` | 第 4 标签页「主代理工坊 + 初始上下文全景」、动态顶栏启动胶囊与 `/api/context-inventory`、`/api/agents` REST 接口 | 1.5s 短 TTL 防高频重扫；经典 IIFE 严格遵循 `plugin://` 协议；`busy` + `aria-busy` 防连点与 `loadSeq` 乱序防护 |
-| `scripts/{selftest,selftest_dom_and_http,selftest_radar,selftest_agents,sync_host}.mjs` | 零依赖 `27/27` 正反向自检套件与 `67` 文件原子 SHA-256 宿主镜像同步器 | 全程强制使用临时隔离目录，含官方 `agy plugin validate --strict` 动态 YAML 实测校验 |
+| `scripts/{selftest,selftest_dom_and_http,selftest_radar,selftest_agents,sync_host}.mjs` | 零依赖 `28/28` 正反向自检套件与 `68` 文件原子 SHA-256 宿主镜像同步器 | 全程强制使用临时隔离目录，含官方 `agy plugin validate --strict` 动态 YAML 与 Windows 路径/往返恢复实测校验 |
 
 ---
 
@@ -54,7 +54,8 @@
 | `9a3d826` (`v1.3.0`) | 第二轮 `Carbon + High` 全量审查闭环：拆出 `state_io.mjs` / `lore_and_presets.mjs` / `http_security.mjs` / `workbench_ui.js`；实装 `dom_cleaner` v3、`codeRepoGuard`、`<lore_state>` 便签、预设克隆导入导出、词库实时语法校验与近 10 轮残差历史条 |
 | `418de23` (`v1.4.0`) | 实装官方零全局规则纯净主代理 `agents/rp-pure.md` 与 `agents/rp-worldbook.md`、`Carbon/Argon` vs `Neon` 自适应双文风、`dialogueAgency`、`cjkAntiCliche`、`innerThought` 与 `dom_decorator.mjs` v1 |
 | `5922cd1` (`v1.4.1`) | 针对 `Antigravity 2.43.1 (stable)` 隐藏 `+` 菜单 `showSelector` 的实测特征，新增 `sidecars/panel/cdp_agent_launcher.mjs`、`POST /api/launch-agent`、面板一键启动栏与 `ctl.mjs agent` 命令 |
-| `v1.5.0` (当前) | 实装「主代理与初始上下文工坊 (Agent Studio)」第 4 工作台 Tab（脱敏全景盘点 + 实时 Token 预算条 + 工具/MCP/Rules/Skills/Hooks 自由勾选 + 跨禁用态单挂 MCP 后端安全装配 + `~/.gemini/config/agents/*.md` 原生发现落盘 + 动态顶部启动栏）、`ctl.mjs inventory`、多模态发图雷达豁免 (`media_exempt`)，经两路 `Carbon + High` 并行重构审计与真浏览器双截图闭环（`27/27` 自检全绿） |
+| `v1.5.0` | 实装「主代理与初始上下文工坊 (Agent Studio)」第 4 工作台 Tab（脱敏全景盘点 + 实时 Token 预算条 + 工具/MCP/Rules/Skills/Hooks 自由勾选 + 跨禁用态单挂 MCP 后端安全装配 + `~/.gemini/config/agents/*.md` 原生发现落盘 + 动态顶部启动栏）、`ctl.mjs inventory`、多模态发图雷达豁免 (`media_exempt`)，经两路 `Carbon + High` 并行重构审计与真浏览器双截图闭环（`27/27` 自检全绿） |
+| `v1.5.2` (当前) | 根治 Windows 盘符路径（`C:/...`）触发宿主 `customization.go` / `discovery.go` 静默丢弃 `rules`/`skills` 与 `excludeDefaultComponents: true` 裁掉默认 `<user_rules>`/`<skills>` 模板及内联规则 `# ` 一级标题切裂 XML 的问题：拆出 `scripts/agent_context_attach.mjs`（`~/` 序列化、可逆托管内联块、`demoteMarkdownH1`、`# rp-studio-rules` 无索引恢复）、升级 `readSkillMeta` YAML 块标量解析并新增 `selftest_agents.mjs` 第 5 组回归（`28/28` 全绿） |
 
 ---
 

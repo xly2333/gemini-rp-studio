@@ -14,6 +14,12 @@ import { applyLinkedProfileAfterLaunch } from '../sidecars/panel/agent_api.mjs';
 import { buildAgentNavigationScript, isValidLaunchAgentName } from '../sidecars/panel/cdp_agent_launcher.mjs';
 import { analyzeTrajectoryTurn } from '../sidecars/panel/radar_classifier.mjs';
 import {
+  ATTACHED_CTX_END,
+  ATTACHED_CTX_START,
+  toAgentFrontmatterPath,
+} from './agent_context_attach.mjs';
+import { readSkillMeta } from './context_catalog.mjs';
+import {
   deleteCustomAgent,
   getLaunchableAgentsMap,
   listStudioAgents,
@@ -46,6 +52,7 @@ function createMockGeminiEnv() {
   const mcpSchemasDir = path.join(geminiDir, 'antigravity', 'mcp', 'secret-mcp');
 
   mkdirSync(path.join(cfgDir, 'skills', 'demo-skill'), { recursive: true });
+  mkdirSync(path.join(cfgDir, 'skills', 'block-scalar-skill'), { recursive: true });
   mkdirSync(path.join(cfgDir, 'plugins', 'demo-plugin', 'rules'), { recursive: true });
   mkdirSync(agentsDir, { recursive: true });
   mkdirSync(dataDir, { recursive: true });
@@ -55,6 +62,11 @@ function createMockGeminiEnv() {
   writeFileSync(
     path.join(cfgDir, 'skills', 'demo-skill', 'SKILL.md'),
     '---\nname: demo-skill\ndescription: Demo global skill for testing.\n---\n# Demo\n',
+    'utf8'
+  );
+  writeFileSync(
+    path.join(cfgDir, 'skills', 'block-scalar-skill', 'SKILL.md'),
+    '---\nname: block-scalar-skill\ndescription: >-\n  Multi-line folded description\n  spanning two lines.\n---\n# Block\n',
     'utf8'
   );
   writeFileSync(
@@ -119,6 +131,7 @@ function createMockGeminiEnv() {
     agentsDir,
     env: {
       ...process.env,
+      RP_STUDIO_HOME_DIR: root,
       RP_STUDIO_DATA_DIR: dataDir,
       RP_STUDIO_GEMINI_DIR: geminiDir,
       RP_STUDIO_AGENTS_DIR: agentsDir,
@@ -308,6 +321,111 @@ function main() {
       assert.equal(radarRes.level, 'ok');
       assert.equal(radarRes.signal, 'media_exempt');
       assert.equal(radarRes.rollbackAdvised, false);
+    });
+
+    test('5. Windows ~/ 路径序列化、excludeDefaultComponents 内联装配、无损往返与块标量解析', () => {
+      const rulePath = inv.rules.find((r) => r.id === 'global:AGENTS.md').path;
+      const skillPath = inv.skills.find((s) => s.name === 'demo-skill').path;
+      const blockSkillPath = inv.skills.find((s) => s.name === 'block-scalar-skill').path;
+
+      // 5a. YAML 多行块标量解析不再返回字面 ">" 或 "|"
+      const meta = readSkillMeta(path.join(blockSkillPath, 'SKILL.md'));
+      assert.equal(meta.name, 'block-scalar-skill');
+      assert.ok(meta.fullDesc.includes('Multi-line folded description spanning two lines.'));
+
+      // 5b. 大小写与边界校验：C:/Users/Admin 不可误匹配 C:/Users/Administrator
+      assert.equal(
+        toAgentFrontmatterPath('C:/Users/Admin/.gemini/AGENTS.md', {
+          env: { RP_STUDIO_HOME_DIR: 'C:/Users/Administrator' },
+        }),
+        'C:/Users/Admin/.gemini/AGENTS.md'
+      );
+      assert.equal(
+        toAgentFrontmatterPath('c:\\users\\administrator\\.gemini\\config\\AGENTS.md', {
+          env: { RP_STUDIO_HOME_DIR: 'C:/Users/Administrator' },
+        }),
+        '~/.gemini/config/AGENTS.md'
+      );
+
+      // 5c. excludeDefaultComponents: true -> frontmatter 零盘符路径 + 正文托管内联规则/技能
+      const savedExcl = saveCustomAgent(
+        {
+          name: 'win-excl-agent',
+          description: 'Exclude default components test',
+          excludeDefaultComponents: true,
+          inheritCustomizations: false,
+          inheritMcp: false,
+          tools: ['read_file'],
+          rules: [rulePath],
+          skills: [skillPath, blockSkillPath],
+          hooks: [],
+          body: 'Focus strictly on the user goal.',
+        },
+        mock.env
+      );
+      const exclFile = path.join(mock.agentsDir, 'win-excl-agent.md');
+      const exclMd = readFileSync(exclFile, 'utf8');
+      const exclFm = exclMd.match(/^---\n([\s\S]*?)\n---/)[1];
+      assert.equal(/[A-Za-z]:\//.test(exclFm), false, 'frontmatter 严禁出现 Windows 盘符绝对路径');
+      assert.ok(exclFm.includes('~/.gemini/config/skills/demo-skill'));
+      assert.equal(/^rules:/m.test(exclFm), false, 'excludeDefaultComponents: true 时 frontmatter 不重复写 rules');
+      assert.ok(exclMd.includes(ATTACHED_CTX_START) && exclMd.includes(ATTACHED_CTX_END));
+      assert.ok(exclMd.includes('<user_rules>') && exclMd.includes('Always be concise.'));
+      assert.ok(exclMd.includes('## Global Rule') && !exclMd.includes('\n# Global Rule\n'), '内联规则中的一级标题应降级为 ## 防止宿主切裂 XML');
+      assert.ok(exclMd.includes('<skills>') && exclMd.includes('Multi-line folded description'));
+
+      // 5d. 往返读取与二次保存零重复 + 删索引后仍可从注释无损恢复 rules/skills
+      const listed1 = listStudioAgents(mock.env).customAgents.find((a) => a.name === 'win-excl-agent');
+      assert.equal(listed1.body, 'Focus strictly on the user goal.');
+      assert.deepEqual(listed1.rules, [rulePath]);
+      assert.deepEqual(listed1.skills, [skillPath, blockSkillPath]);
+
+      saveCustomAgent({ ...listed1, body: listed1.body }, mock.env);
+      const exclMd2 = readFileSync(exclFile, 'utf8');
+      assert.equal(exclMd2, exclMd, '二次保存必须幂等无重复');
+
+      rmSync(path.join(mock.env.RP_STUDIO_DATA_DIR, 'custom_agents.json'), { force: true });
+      const listedNoIndex = listStudioAgents(mock.env).customAgents.find(
+        (a) => a.name === 'win-excl-agent'
+      );
+      assert.equal(listedNoIndex.body, 'Focus strictly on the user goal.');
+      assert.deepEqual(listedNoIndex.rules, [rulePath]);
+      assert.deepEqual(listedNoIndex.skills, [skillPath, blockSkillPath]);
+
+      // 5e. excludeDefaultComponents: false -> 原生 ~/ frontmatter，正文不内联，且通过官方严格校验
+      saveCustomAgent(
+        {
+          name: 'win-native-agent',
+          description: 'Native mode test',
+          excludeDefaultComponents: false,
+          inheritCustomizations: false,
+          inheritMcp: false,
+          tools: ['read_file'],
+          rules: [rulePath],
+          skills: [skillPath],
+          hooks: [],
+          body: 'Native mode body.',
+        },
+        mock.env
+      );
+      const nativeMd = readFileSync(path.join(mock.agentsDir, 'win-native-agent.md'), 'utf8');
+      const nativeFm = nativeMd.match(/^---\n([\s\S]*?)\n---/)[1];
+      assert.equal(/[A-Za-z]:\//.test(nativeFm), false, 'native 模式 frontmatter 亦不可出现盘符路径');
+      assert.ok(nativeFm.includes('rules:') && nativeFm.includes('~/.gemini/config/AGENTS.md'));
+      assert.equal(nativeMd.includes(ATTACHED_CTX_START), false, 'native 模式正文不应重复内联');
+
+      const valDir2 = path.join(mock.root, 'val_plugin_2');
+      mkdirSync(path.join(valDir2, 'agents'), { recursive: true });
+      writeFileSync(path.join(valDir2, 'plugin.json'), JSON.stringify({ name: 'val2', version: '0.0.1' }));
+      writeFileSync(path.join(valDir2, 'agents', 'win-excl-agent.md'), exclMd, 'utf8');
+      writeFileSync(path.join(valDir2, 'agents', 'win-native-agent.md'), nativeMd, 'utf8');
+      const valOut2 = execFileSync('agy', ['plugin', 'validate', '--strict', valDir2], {
+        encoding: 'utf8',
+      });
+      assert.ok(valOut2.includes('agents 2') && valOut2.includes('Validation passed'), valOut2);
+
+      // 顺手断言 savedExcl 响应对象自身也不含托管块标记
+      assert.equal(savedExcl.agent.body.includes(ATTACHED_CTX_START), false);
     });
   } finally {
     rmSync(mock.root, { recursive: true, force: true });

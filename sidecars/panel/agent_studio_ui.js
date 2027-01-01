@@ -374,6 +374,10 @@
           }),
         ]),
         h('div', { className: 'as-section-body' }, [
+          h('div', {
+            className: 'hint',
+            text: '路径自动转 ~/ 格式防 Windows 盘符报错；开启默认块剥离时，选中规则与技能摘要会自动内联至正文并免重复编辑。',
+          }),
           h('span', { className: 'sub-label', text: '常驻规则 (rules)' }),
           grid(
             rules.map((r) => ({ value: r.path, title: r.label || r.path, sub: `~${r.estTokens || 0}t` })),

@@ -156,17 +156,109 @@ export function countMcpSchemaTools(geminiDir, serverName) {
 export function readSkillMeta(skillMdPath) {
   try {
     const raw = readFileSync(skillMdPath, 'utf8');
-    const fm = raw.match(/^---\r?\n([\s\S]*?)\r?\n---/);
-    if (!fm) return { desc: '', estTokens: 45 };
-    const block = fm[1];
-    const m = block.match(/^description:\s*(?:>-?\r?\n\s*)?(.+)/m);
-    const desc = m ? m[1].trim().replace(/^['"]|['"]$/g, '') : '';
+    const clean = raw.charCodeAt(0) === 0xfeff ? raw.slice(1) : raw;
+    const norm = clean.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+    const fm = norm.match(/^---\n([\s\S]*?)\n---/);
+    if (!fm) return { name: '', desc: '', fullDesc: '', estTokens: 45 };
+    const lines = fm[1].split('\n');
+
+    let name = '';
+    let fullDesc = '';
+
+    for (let i = 0; i < lines.length; i += 1) {
+      const line = lines[i];
+      const nameMatch = line.match(/^name:\s*(.+)$/);
+      if (nameMatch && !name) {
+        name = nameMatch[1].trim().replace(/^['"]|['"]$/g, '');
+        continue;
+      }
+
+      const descMatch = line.match(/^description:\s*(.*)$/);
+      if (!descMatch) continue;
+
+      const rest = descMatch[1].trim();
+      const blockScalarMatch = rest.match(/^([>|])([-+]?)$/);
+      if (blockScalarMatch) {
+        const style = blockScalarMatch[1];
+        const chomp = blockScalarMatch[2] || '';
+        const collected = [];
+        let baseIndent = -1;
+
+        for (let j = i + 1; j < lines.length; j += 1) {
+          const nextLine = lines[j];
+          if (/^[A-Za-z0-9_-]+\s*:/.test(nextLine) && !/^\s+/.test(nextLine)) {
+            break;
+          }
+          if (nextLine.trim() === '') {
+            collected.push('');
+            continue;
+          }
+          const indentMatch = nextLine.match(/^(\s+)/);
+          const indent = indentMatch ? indentMatch[1].length : 0;
+          if (baseIndent === -1) baseIndent = indent;
+          if (indent < baseIndent) break;
+          collected.push(nextLine.slice(baseIndent));
+        }
+
+        if (chomp !== '+') {
+          while (collected.length > 0 && collected[collected.length - 1] === '') {
+            collected.pop();
+          }
+        }
+
+        if (style === '|') {
+          fullDesc = collected.join('\n').trim();
+        } else {
+          const folded = [];
+          let paragraph = [];
+          for (const entry of collected) {
+            if (entry === '') {
+              if (paragraph.length > 0) {
+                folded.push(paragraph.join(' '));
+                paragraph = [];
+              }
+              folded.push('');
+            } else if (/^\s+/.test(entry)) {
+              if (paragraph.length > 0) {
+                folded.push(paragraph.join(' '));
+                paragraph = [];
+              }
+              folded.push(entry);
+            } else {
+              paragraph.push(entry.trim());
+            }
+          }
+          if (paragraph.length > 0) {
+            folded.push(paragraph.join(' '));
+          }
+          fullDesc = folded.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+        }
+        break;
+      }
+
+      if (
+        (rest.startsWith('"') && rest.endsWith('"') && rest.length >= 2) ||
+        (rest.startsWith("'") && rest.endsWith("'") && rest.length >= 2)
+      ) {
+        try {
+          fullDesc = rest.startsWith('"') ? JSON.parse(rest) : rest.slice(1, -1);
+        } catch {
+          fullDesc = rest.slice(1, -1);
+        }
+      } else {
+        fullDesc = rest;
+      }
+      break;
+    }
+
     return {
-      desc: desc.slice(0, 140),
-      estTokens: Math.max(24, estimateTokens(desc) + 18),
+      name,
+      desc: fullDesc.slice(0, 140),
+      fullDesc,
+      estTokens: Math.max(24, estimateTokens(fullDesc) + 18),
     };
   } catch {
-    return { desc: '', estTokens: 45 };
+    return { name: '', desc: '', fullDesc: '', estTokens: 45 };
   }
 }
 

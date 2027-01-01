@@ -7,8 +7,20 @@
  * 3. MCP 的 env / headers 仅在后端本地从原始 mcp_config.json 读取装配，绝不经前端传递或回显。
  */
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
 import path from 'node:path';
+import {
+  buildAttachedContextBlock,
+  expandAgentPath,
+  formatManagedRulesComment,
+  MANAGED_RULES_PREFIX,
+  parseManagedRulesComment,
+  pushYamlStringList,
+  stripAttachedContextBlock,
+  toAgentFrontmatterPath,
+  writeTextAtomic,
+  yamlScalar,
+} from './agent_context_attach.mjs';
 import {
   BUILTIN_TOOL_CATALOG,
   collectContextInventory,
@@ -16,7 +28,7 @@ import {
   estimateAgentContextBudget,
   resolveGlobalAgentsDir,
 } from './context_inventory.mjs';
-import { PLUGIN_ROOT, resolveDataDir, sleepSyncMs, withFileLock, writeJsonAtomic } from './state_io.mjs';
+import { PLUGIN_ROOT, resolveDataDir, withFileLock, writeJsonAtomic } from './state_io.mjs';
 
 export const AGENT_NAME_RE = /^[a-z0-9][a-z0-9_-]{1,31}$/;
 export const BUILTIN_RP_AGENTS = ['rp-pure', 'rp-worldbook'];
@@ -54,43 +66,6 @@ function readJsonSafe(filePath, fallback = null) {
   }
 }
 
-function writeTextAtomic(filePath, content, { retries = 6, mode = 0o600 } = {}) {
-  const absPath = path.resolve(filePath);
-  const dir = path.dirname(absPath);
-  mkdirSync(dir, { recursive: true });
-  const normalized = String(content || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const tmpPath = path.join(
-    dir,
-    `.${path.basename(absPath)}.${process.pid}.${Date.now()}.${Math.random().toString(16).slice(2, 8)}.tmp`
-  );
-
-  let lastErr = null;
-  try {
-    writeFileSync(tmpPath, normalized, { encoding: 'utf8', mode });
-    for (let i = 0; i <= retries; i += 1) {
-      try {
-        renameSync(tmpPath, absPath);
-        return;
-      } catch (err) {
-        lastErr = err;
-        const code = err?.code || '';
-        if (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY') {
-          sleepSyncMs(15 * (i + 1));
-          continue;
-        }
-        throw err;
-      }
-    }
-    throw lastErr || new Error(`renameSync failed for ${absPath}`);
-  } finally {
-    try {
-      if (existsSync(tmpPath)) unlinkSync(tmpPath);
-    } catch {
-      // ignore cleanup error
-    }
-  }
-}
-
 function loadManagedIndex(env = process.env) {
   const raw = readJsonSafe(getIndexPath(env), null);
   if (!raw || typeof raw !== 'object' || !raw.agents || typeof raw.agents !== 'object') {
@@ -112,30 +87,23 @@ function saveManagedIndex(indexObj, env = process.env) {
   );
 }
 
-function yamlScalar(val) {
-  if (typeof val === 'boolean' || typeof val === 'number') return String(val);
-  const s = String(val ?? '');
-  if (/^[A-Za-z0-9._/@:-]+$/.test(s) && !/^(true|false|null|yes|no|on|off|~)$/i.test(s)) {
-    return s;
-  }
-  return JSON.stringify(s);
-}
-
-function pushYamlStringList(lines, key, arr, emitEmpty = false) {
-  if (!Array.isArray(arr) || arr.length === 0) {
-    if (emitEmpty) lines.push(`${key}: []`);
-    return;
-  }
-  lines.push(`${key}:`);
-  for (const item of arr) {
-    lines.push(`  - ${yamlScalar(item)}`);
-  }
-}
-
 /**
  * 将规范化后的主代理配置渲染为严格合法的 Antigravity agents/*.md 文档。
  */
-export function renderAgentMarkdown(spec, resolvedMcpEntries = []) {
+export function renderAgentMarkdown(spec, resolvedMcpEntries = [], options = {}) {
+  const { agentsDir = '', env = process.env } = options || {};
+  const excludeDefaults = Boolean(spec.excludeDefaultComponents);
+
+  const serializedRules = (Array.isArray(spec.rules) ? spec.rules : [])
+    .map((p) => toAgentFrontmatterPath(p, { agentsDir, env }))
+    .filter(Boolean);
+  const serializedSkills = (Array.isArray(spec.skills) ? spec.skills : [])
+    .map((p) => toAgentFrontmatterPath(p, { agentsDir, env }))
+    .filter(Boolean);
+  const serializedHooks = (Array.isArray(spec.hooks) ? spec.hooks : [])
+    .map((p) => toAgentFrontmatterPath(p, { agentsDir, env }))
+    .filter(Boolean);
+
   const lines = [
     '---',
     MANAGED_MARKER,
@@ -143,19 +111,25 @@ export function renderAgentMarkdown(spec, resolvedMcpEntries = []) {
     `description: ${yamlScalar(spec.description)}`,
     `mainAgent: ${spec.mainAgent !== false}`,
     `subagent: ${Boolean(spec.subagent)}`,
-    `excludeDefaultComponents: ${Boolean(spec.excludeDefaultComponents)}`,
+    `excludeDefaultComponents: ${excludeDefaults}`,
     `inheritCustomizations: ${Boolean(spec.inheritCustomizations)}`,
     `inheritMcp: ${Boolean(spec.inheritMcp)}`,
   ];
+
+  if (excludeDefaults && serializedRules.length > 0) {
+    lines.push(formatManagedRulesComment(serializedRules));
+  }
 
   if (spec.model && spec.model !== 'inherit') {
     lines.push(`model: ${yamlScalar(spec.model)}`);
   }
 
   pushYamlStringList(lines, 'tools', spec.tools, true);
-  pushYamlStringList(lines, 'rules', spec.rules, false);
-  pushYamlStringList(lines, 'skills', spec.skills, false);
-  pushYamlStringList(lines, 'hooks', spec.hooks, true);
+  if (!excludeDefaults) {
+    pushYamlStringList(lines, 'rules', serializedRules, false);
+  }
+  pushYamlStringList(lines, 'skills', serializedSkills, false);
+  pushYamlStringList(lines, 'hooks', serializedHooks, true);
   pushYamlStringList(lines, 'plugins', spec.plugins, false);
 
   if (Array.isArray(resolvedMcpEntries) && resolvedMcpEntries.length > 0) {
@@ -191,22 +165,30 @@ export function renderAgentMarkdown(spec, resolvedMcpEntries = []) {
   }
 
   lines.push('---', '');
-  const body = String(spec.body || '')
-    .replace(/\r\n/g, '\n')
-    .replace(/\r/g, '\n')
-    .trim();
-  lines.push(body || '# Custom Primary Agent\nRespond clearly according to the user request.');
+  const cleanBody =
+    stripAttachedContextBlock(spec.body) ||
+    '# Custom Primary Agent\nRespond clearly according to the user request.';
+  lines.push(cleanBody);
+
+  if (excludeDefaults) {
+    const attached = buildAttachedContextBlock(spec, { agentsDir, env });
+    if (attached) {
+      lines.push('', attached);
+    }
+  }
+
   return `${lines.join('\n')}\n`;
 }
 
 /**
  * 轻量解析 agents/*.md（用于内置模板只读展示与识别非托管外部代理）。
  */
-export function parseAgentMarkdown(rawText, fallbackName = '') {
+export function parseAgentMarkdown(rawText, fallbackName = '', options = {}) {
+  const { agentsDir = '', env = process.env } = options || {};
   const norm = String(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const m = norm.match(/^---\n([\s\S]*?)\n---\n?([\s\S]*)$/);
   const fmText = m ? m[1] : '';
-  const body = (m ? m[2] : norm).trim();
+  const body = stripAttachedContextBlock(m ? m[2] : norm);
 
   const parseScalar = (s) => {
     const t = String(s || '').trim();
@@ -244,7 +226,7 @@ export function parseAgentMarkdown(rawText, fallbackName = '') {
   let curListKey = '';
   for (const line of fmText.split('\n')) {
     const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
+    if (!trimmed || trimmed.startsWith(MANAGED_RULES_PREFIX) || trimmed.startsWith('#')) continue;
     if (line.startsWith('  - ') && curListKey) {
       if (curListKey === 'mcpServers') {
         const nm = trimmed.match(/^- name:\s*(.+)$/);
@@ -273,6 +255,26 @@ export function parseAgentMarkdown(rawText, fallbackName = '') {
     }
   }
 
+  if (out.rules.length === 0) {
+    const managedRules = parseManagedRulesComment(fmText);
+    if (managedRules.length > 0) {
+      out.rules = managedRules;
+    }
+  }
+
+  const expandList = (list) =>
+    Array.from(
+      new Set(
+        (Array.isArray(list) ? list : [])
+          .map((p) => expandAgentPath(p, { agentsDir, env }))
+          .filter(Boolean)
+      )
+    );
+
+  out.rules = expandList(out.rules);
+  out.skills = expandList(out.skills);
+  out.hooks = expandList(out.hooks);
+
   return out;
 }
 
@@ -284,7 +286,7 @@ function readBuiltinTemplates(inventory) {
   for (const name of BUILTIN_RP_AGENTS) {
     const fp = path.join(agentsDir, `${name}.md`);
     if (!existsSync(fp)) continue;
-    const parsed = parseAgentMarkdown(readFileSync(fp, 'utf8'), name);
+    const parsed = parseAgentMarkdown(readFileSync(fp, 'utf8'), name, { agentsDir });
     const absSkills = parsed.skills.map((s) =>
       s.startsWith('.') ? toPosix(path.resolve(agentsDir, s)) : s
     );
@@ -306,7 +308,7 @@ function readBuiltinTemplates(inventory) {
   return templates;
 }
 
-function normalizeAgentInput(input, inventory) {
+function normalizeAgentInput(input, inventory, env = process.env) {
   const rawName = String(input?.name || '').trim().toLowerCase();
   if (!AGENT_NAME_RE.test(rawName)) {
     throw new Error('主代理名称须为 2–32 位小写字母、数字、连字符或下划线（如 clean-coder）');
@@ -319,7 +321,7 @@ function normalizeAgentInput(input, inventory) {
   if (description.length > 260) {
     throw new Error('主代理描述不可超过 260 个字符');
   }
-  const body = String(input?.body || '').replace(/\r\n/g, '\n').trim();
+  const body = stripAttachedContextBlock(input?.body);
   if (Buffer.byteLength(body, 'utf8') > 12288) {
     throw new Error('初始系统提示词正文超过 12 KB 上限');
   }
@@ -346,12 +348,15 @@ function normalizeAgentInput(input, inventory) {
     )
   );
 
+  const agentsDir = resolveGlobalAgentsDir(env);
   const sanitizePaths = (list) =>
     Array.from(
       new Set(
         (Array.isArray(list) ? list : [])
           .map((p) => toPosix(String(p || '').trim()))
           .filter((p) => p.length > 0 && !p.includes('\n') && !p.includes('\r') && !p.includes('\0'))
+          .map((p) => expandAgentPath(p, { agentsDir, env }))
+          .filter(Boolean)
       )
     );
 
@@ -407,7 +412,7 @@ export function listStudioAgents(env = process.env, inventoryOverride = null) {
       const fallbackName = ent.name.slice(0, -3).toLowerCase();
       let parsed;
       try {
-        parsed = parseAgentMarkdown(readFileSync(fp, 'utf8'), fallbackName);
+        parsed = parseAgentMarkdown(readFileSync(fp, 'utf8'), fallbackName, { agentsDir, env });
       } catch {
         continue;
       }
@@ -422,6 +427,9 @@ export function listStudioAgents(env = process.env, inventoryOverride = null) {
           ...(indexed || {}),
           ...parsed,
           name: key,
+          rules: parsed.rules.length > 0 ? parsed.rules : indexed?.rules || [],
+          skills: parsed.skills.length > 0 ? parsed.skills : indexed?.skills || [],
+          hooks: parsed.hooks.length > 0 ? parsed.hooks : indexed?.hooks || [],
           mcpServerIds:
             Array.isArray(indexed?.mcpServerIds) && indexed.mcpServerIds.length > 0
               ? indexed.mcpServerIds
@@ -495,7 +503,7 @@ export function listStudioAgents(env = process.env, inventoryOverride = null) {
  */
 export function saveCustomAgent(input, env = process.env) {
   const inventory = collectContextInventory(env);
-  const spec = normalizeAgentInput(input, inventory);
+  const spec = normalizeAgentInput(input, inventory, env);
   const rawMcpMap = new Map(collectRawMcpCatalog(env).map((m) => [m.id, m.rawConfig]));
   const resolvedMcpEntries = spec.mcpServerIds
     .map((id) => rawMcpMap.get(id))
@@ -516,7 +524,7 @@ export function saveCustomAgent(input, env = process.env) {
       }
     }
 
-    const markdown = renderAgentMarkdown(spec, resolvedMcpEntries);
+    const markdown = renderAgentMarkdown(spec, resolvedMcpEntries, { agentsDir, env });
     writeTextAtomic(targetPath, markdown, { mode: 0o600 });
 
     const record = { ...spec, updatedAt: Date.now() };
@@ -543,7 +551,7 @@ export function saveCustomAgent(input, env = process.env) {
         filePath: toPosix(targetPath),
         budget: estimateAgentContextBudget(record, inventory),
       },
-      markdownPreview: renderAgentMarkdown(spec, redactedMcpEntries),
+      markdownPreview: renderAgentMarkdown(spec, redactedMcpEntries, { agentsDir, env }),
     };
   });
 }

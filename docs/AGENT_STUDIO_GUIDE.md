@@ -1,4 +1,4 @@
-# 主代理与初始上下文工坊 (`Agent Studio` · `v1.5.0`) 架构与使用指南
+# 主代理与初始上下文工坊 (`Agent Studio` · `v1.5.2`) 架构与使用指南
 
 本模块为 `gemini-rp-studio` 新增**官方声明式自定义主代理工厂**与**初始上下文全景盘点**，完全基于 Antigravity `2.43.1` 原生 `~/.gemini/config/agents/*.md` 自动发现机制实现，零二进制改动、零反代劫持。
 
@@ -27,11 +27,12 @@
 | :--- | :--- |
 | `scripts/context_catalog.mjs` | 18 工具目录、默认系统块、宿主固定底座、路径解析与后端原始 MCP 目录采集 |
 | `scripts/context_inventory.mjs` | 脱敏全景盘点 `collectContextInventory()` 与实时预算计算器 `estimateAgentContextBudget()` |
+| `scripts/agent_context_attach.mjs` | Windows `~/` 路径序列化/展开、`excludeDefaultComponents` 可逆托管 `<user_rules>`/`<skills>` 内联块与原子写盘 |
 | `scripts/agent_factory.mjs` | YAML 序列化/解析、`~/.gemini/config/agents/*.md` 原子写盘、托管索引 CRUD 与启动列表 |
 | `sidecars/panel/agent_api.mjs` | `/api/context-inventory`、`/api/agents`、动态 `/api/launch-agent` 与 1.5s 短 TTL 缓存 |
 | `sidecars/panel/agent_inventory_ui.js` | 经典 IIFE：DOM 辅助、预算条、动态顶栏渲染、「初始上下文全景」与表单控件工厂 |
 | `sidecars/panel/agent_studio_ui.js` | 经典 IIFE：第 4 标签页「自定义主代理工坊」状态机、`loadSeq` 防乱序与 `aria-busy` 防连点 |
 | `sidecars/panel/agent_studio.css` | 4 列单排 `.tab-bar`、预算分段条、勾选芯片网格与顶栏自定义胶囊样式 |
-| `scripts/selftest_agents.mjs` | 4 组正反向隔离自检（脱敏防泄密、官方 `agy plugin validate --strict` 实校验、防误删、多模态雷达豁免） |
+| `scripts/selftest_agents.mjs` | 5 组正反向隔离自检（脱敏防泄密、官方 `agy plugin validate --strict`、防误删、多模态雷达豁免、Windows `~/` 路径与可逆内联往返） |
 
 **测试隔离环境变量**（自检自动配置，绝不污染正式目录）：`RP_STUDIO_DATA_DIR`、`RP_STUDIO_GEMINI_DIR`、`RP_STUDIO_AGENTS_DIR`。
