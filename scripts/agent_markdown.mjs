@@ -30,7 +30,8 @@ const SENSITIVE_ARG_FLAG_RE =
   /^--?(?:[a-z0-9_-]*[-_])?(?:token|api[-_]?key|key|secret|pass(?:word|wd)?|pwd|auth(?:orization)?|bearer|credential|cookie)(?:=(.*))?$/i;
 const SENSITIVE_ARG_KV_RE =
   /^((?:[A-Za-z0-9_.-]*[-_.])?(?:TOKEN|API_?KEY|KEY|SECRET|PASS(?:WORD|WD)?|AUTH(?:ORIZATION)?|BEARER|CREDENTIAL|COOKIE))=(.*)$/i;
-const HEADER_ARG_FLAG_RE = /^(?:-H|--header)$/i;
+const HEADER_ARG_FLAG_RE = /^(?:-H|--headers?)$/i;
+const HEADER_ARG_INLINE_RE = /^(--headers?=|-H)(.+)$/i;
 
 function extractFrontmatterAndBody(rawText) {
   const s = String(rawText || '');
@@ -91,6 +92,14 @@ export function redactMcpArgs(args) {
     if (HEADER_ARG_FLAG_RE.test(s)) {
       out.push(s);
       maskHeaderNext = true;
+      continue;
+    }
+    const hdrInline = s.match(HEADER_ARG_INLINE_RE);
+    if (hdrInline) {
+      const prefix = hdrInline[1];
+      const val = hdrInline[2];
+      const colonIdx = val.indexOf(':');
+      out.push(colonIdx >= 0 ? `${prefix}${val.slice(0, colonIdx + 1)} <redacted>` : `${prefix}<redacted>`);
       continue;
     }
     const flagMatch = s.match(SENSITIVE_ARG_FLAG_RE);
@@ -280,12 +289,14 @@ export function parseAgentMarkdown(rawText, fallbackName = '', options = {}) {
     plugins: [],
     mcpServerIds: [],
     managed,
+    hasFrontmatter,
     body,
   };
 
   let curListKey = '';
   let mcpItemDashIndent = -1;
   let mcpItemPropIndent = -1;
+  let explicitMainAgent = false;
 
   for (const line of fmText.split('\n')) {
     const trimmed = line.trim();
@@ -361,8 +372,13 @@ export function parseAgentMarkdown(rawText, fallbackName = '', options = {}) {
       continue;
     }
     if (key in out && !Array.isArray(out[key])) {
+      if (key === 'mainAgent') explicitMainAgent = true;
       out[key] = parseYamlScalar(val);
     }
+  }
+
+  if (out.subagent === true && !explicitMainAgent) {
+    out.mainAgent = false;
   }
 
   if (out.rules.length === 0) {

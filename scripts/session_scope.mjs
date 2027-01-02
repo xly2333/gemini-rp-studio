@@ -153,6 +153,34 @@ function mergeHostFlags(sessionState, globalState) {
   });
 }
 
+function isEquivalentToCleanDefault(state, cleanDef) {
+  const keys = [
+    'profile',
+    'spacerMode',
+    'delimiter',
+    'anchorRole',
+    'pov',
+    'proseVariant',
+    'showInlineBadge',
+    'codeRepoGuard',
+    'autoMitigate',
+    'forceReanchorSeq',
+  ];
+  for (const k of keys) {
+    if (state?.[k] !== cleanDef?.[k]) return false;
+  }
+  if ((state?.lastMitigation || null) !== (cleanDef?.lastMitigation || null)) {
+    return false;
+  }
+  const mA = state?.modules || {};
+  const mB = cleanDef?.modules || {};
+  const modKeys = new Set([...Object.keys(mA), ...Object.keys(mB)]);
+  for (const mk of modKeys) {
+    if (Boolean(mA[mk]) !== Boolean(mB[mk])) return false;
+  }
+  return true;
+}
+
 export function getScopeInfo(convId = '', env = process.env) {
   const cleanId = sanitizeConvId(convId, '');
   const store = loadConvStore(env);
@@ -188,6 +216,12 @@ export function loadEffectiveStateWithMeta(convId = '', env = process.env, optio
         };
       }
       if (!store.pendingNewConv?.state) {
+        return {
+          state: buildCleanSessionDefault(globalState),
+          claimedPending: false,
+        };
+      }
+      if (options.inCodeRepo && store.pendingNewConv.state.codeRepoGuard) {
         return {
           state: buildCleanSessionDefault(globalState),
           claimedPending: false,
@@ -303,7 +337,7 @@ export function saveEffectiveState(
         updatedAt: Date.now(),
       };
       store.conversations = trimConversationsLru(store.conversations);
-    } else if (next.profile === 'tech' && next.spacerMode === 0) {
+    } else if (isEquivalentToCleanDefault(next, buildCleanSessionDefault(globalBefore))) {
       store.pendingNewConv = null;
     } else {
       store.pendingNewConv = {
@@ -391,7 +425,7 @@ export function setScopeMode(nextMode, activeConvId = '', env = process.env) {
     } else if (nextMode === 'global' && store.scopeMode === 'session' && concrete) {
       const hit = store.conversations[cleanId]?.state;
       if (hit && (hit.profile !== 'tech' || hit.spacerMode > 0)) {
-        deferredGlobalPatch = hit;
+        deferredGlobalPatch = mergeHostFlags(hit, globalBefore);
       }
     }
     store.scopeMode = nextMode;

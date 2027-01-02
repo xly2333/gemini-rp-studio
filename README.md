@@ -1,12 +1,12 @@
 # Gemini RP Studio (`gemini-rp-studio`)
 
 [![Antigravity Plugin](https://img.shields.io/badge/Antigravity-Native%20Plugin-4f46e5.svg)](#)
-[![Version](https://img.shields.io/badge/Version-v1.9.7-0ea5e9.svg)](#)
+[![Version](https://img.shields.io/badge/Version-v1.9.8-0ea5e9.svg)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-> **中文** · Google Antigravity 原生创作隔离、**默认主代理原壳换芯与热挂载**、**主代理与初始上下文工坊**及双层风控雷达套件（`v1.9.7`）：零全局规则纯净扮演主代理（`rp-pure` 首轮仅 **`~450t`**）、官方默认主代理双分支换芯与单对话中途热换核/MCP&技能热挂载、毫秒级实时同步的无框 28px 顶栏状态条与按钮下方居中悬浮窗、三态工作流单会话隔离、`Carbon/Neon` 双文风、0–3 档中文插桩、`PreInvocation` 差量钩子、CDP 隐身 v3 + 卡片美化 v1 及双层 `Injection Radar`（**`67/67`** 自检全绿）。
+> **中文** · Google Antigravity 原生创作隔离、**默认主代理原壳换芯与热挂载**、**主代理与初始上下文工坊**及双层风控雷达套件（`v1.9.8`）：全量修复 6 包静态审计 **43 项缺陷（20 P1 + 23 P2）**；零全局规则纯净扮演主代理（`rp-pure` 首轮仅 **`~450t`**）、官方默认主代理双分支换芯与单对话中途热换核/MCP&技能热挂载、毫秒级实时同步的无框 28px 顶栏状态条与按钮下方居中悬浮窗、三态工作流单会话隔离、`Carbon/Neon` 双文风、0–3 档中文插桩、`PreInvocation` 差量钩子、CDP 隐身 v3 + 卡片美化 v2 及双层 `Injection Radar`（**`76/76`** 自检全绿）。
 >
-> **English** · Native Antigravity workflow isolation, **default-agent kernel swap & hot-mount**, **Primary Agent & Context Studio**, real-time borderless topbar status bar with centered floating popover, and Dual-Layer `Injection Radar` (`v1.9.7`, **67/67** self-tests green). Features `rp-pure` (~450t), dual-branch swap (single-model + folded Orchestrator), runtime MCP/skills hot-mounting, tri-state session isolation, `Carbon/Neon` dual prose, 4-level CJK spacer, delta `PreInvocation` hook, and CDP cleaner v3.
+> **English** · Native Antigravity workflow isolation, **default-agent kernel swap & hot-mount**, **Primary Agent & Context Studio**, real-time borderless topbar status bar with centered floating popover, and Dual-Layer `Injection Radar` (`v1.9.8`, all **43** static-audit findings resolved, **76/76** self-tests green). Features `rp-pure` (~450t), dual-branch swap (single-model + folded Orchestrator), runtime MCP/skills hot-mounting, tri-state session isolation, `Carbon/Neon` dual prose, 4-level CJK spacer, delta `PreInvocation` hook, CDP cleaner v3, and DOM decorator v2.
 
 ---
 

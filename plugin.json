@@ -1,7 +1,7 @@
 {
   "name": "gemini-rp-studio",
   "displayName": "RP Studio",
-  "version": "1.9.7",
+  "version": "1.9.8",
   "description": "Gemini 4 创作模式三态隔离、主代理与初始上下文工坊、双层风控雷达、正向虚构定性与中文 0/1/2/3 档防断尾控制套件。",
   "logo": "assets/logo.svg"
 }

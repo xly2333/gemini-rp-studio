@@ -208,21 +208,23 @@
     );
 
     const bodyId = 'asDraftBodyTextarea';
+    const bodyEl = h('textarea', {
+      id: bodyId,
+      className: 'prompt-editor mono',
+      rows: 5,
+      spellcheck: 'false',
+      disabled,
+      value: draft.body,
+      onInput: (ev) => {
+        draft.body = ev.target.value;
+        syncBudget();
+      },
+    });
+    bodyEl.value = draft.body || '';
     root.appendChild(
       h('div', { className: 'as-field' }, [
         h('label', { for: bodyId, text: '初始系统提示词正文 (写入 agents/<name>.md 正文区)' }),
-        h('textarea', {
-          id: bodyId,
-          className: 'prompt-editor mono',
-          rows: 5,
-          spellcheck: 'false',
-          disabled,
-          value: draft.body,
-          onInput: (ev) => {
-            draft.body = ev.target.value;
-            syncBudget();
-          },
-        }),
+        bodyEl,
       ])
     );
 

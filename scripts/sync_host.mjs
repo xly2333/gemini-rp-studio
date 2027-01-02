@@ -45,7 +45,6 @@ const SYNC_ENTRIES = [
   'prompts',
   'scripts',
   'sidecars',
-  'skills',
 ];
 
 const FORBIDDEN_HOST_ENTRIES = ['rules', 'skills', 'AGENTS.md', 'GEMINI.md'];
@@ -201,15 +200,6 @@ function main() {
       rmSync(tmpPath, { force: true });
     }
   }
-  for (const rel of dst.files.keys()) {
-    if (!src.files.has(rel)) {
-      rmSync(path.join(HOST_DIR, rel), { force: true });
-    }
-  }
-  pruneEmptyDirsBottomUp(HOST_DIR, extraDirs);
-  for (const fb of forbiddenFound) {
-    rmSync(path.join(HOST_DIR, fb), { recursive: true, force: true });
-  }
   for (const [rel, srcBuf] of manifestWrites) {
     const dstPath = path.join(HOST_DIR, rel);
     mkdirSync(path.dirname(dstPath), { recursive: true });
@@ -220,6 +210,15 @@ function main() {
     } finally {
       rmSync(tmpPath, { force: true });
     }
+  }
+  for (const rel of dst.files.keys()) {
+    if (!src.files.has(rel)) {
+      rmSync(path.join(HOST_DIR, rel), { force: true });
+    }
+  }
+  pruneEmptyDirsBottomUp(HOST_DIR, extraDirs);
+  for (const fb of forbiddenFound) {
+    rmSync(path.join(HOST_DIR, fb), { recursive: true, force: true });
   }
 
   console.log(

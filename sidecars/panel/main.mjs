@@ -123,7 +123,8 @@ function getDefaultConvId() {
 }
 
 function resolveRequestConvId(req, bodyObj = null) {
-  return resolveConvCore(req, bodyObj, getDefaultConvId());
+  const fallback = req?.__rpFloatingBridgeAuthed ? '' : getDefaultConvId();
+  return resolveConvCore(req, bodyObj, fallback);
 }
 
 function buildStateSnapshot(convId = '', stateOverride = null) {
@@ -539,7 +540,7 @@ app.api(
     try {
       const payload = parsed.payload;
       const reqConv = resolveRequestConvId(req, payload);
-      const targetConv = reqConv || getDefaultConvId();
+      const targetConv = reqConv || (req?.__rpFloatingBridgeAuthed ? '' : getDefaultConvId());
       if (!targetConv) {
         return jsonResponse({ ok: false, error: '未定位到具体会话，无法执行对冲' }, 400);
       }

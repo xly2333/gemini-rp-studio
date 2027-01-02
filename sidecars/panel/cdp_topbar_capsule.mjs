@@ -12,10 +12,10 @@ import {
 } from './cdp_topbar_capsule_assets.mjs';
 import { capsuleRuntimeFactory } from './cdp_topbar_capsule_runtime.mjs';
 
-export const TOPBAR_CAPSULE_VERSION = '1.9.7-capsule.1';
+export const TOPBAR_CAPSULE_VERSION = '1.9.8-capsule.1';
 
 function installTopbarCapsuleInWindowCore(win, initialConfig = null, assets = null, layoutFactory = null, runtimeFactory = null) {
-  const VERSION = '1.9.7-capsule.1';
+  const VERSION = '1.9.8-capsule.1';
   const CAP_ID = 'rp-studio-topbar-capsule';
   const PORTAL_ID = 'rp-studio-floating-portal';
   const w = win && typeof win === 'object' ? win : typeof globalThis !== 'undefined' ? globalThis : null;
@@ -432,7 +432,8 @@ function installTopbarCapsuleInWindowCore(win, initialConfig = null, assets = nu
 
   createPortal();
   mountCapsule();
-  if (cfg.convId && cfg.convId.toLowerCase() !== rt.getActiveRouteCid().toLowerCase()) {
+  const hasInitTaggedCid = Boolean(initialConfig && typeof initialConfig.convId === 'string');
+  if (hasInitTaggedCid && cfg.convId.toLowerCase() !== rt.getActiveRouteCid().toLowerCase()) {
     void rt.pullCapsule(rt.getActiveRouteCid());
   }
 

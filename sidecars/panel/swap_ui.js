@@ -11,6 +11,7 @@
   let lastSkillSig = '';
   let skillFilterText = '';
   let cachedMounts = null;
+  let patchStateFn = null;
   let apiCallFn = null;
   let renderSnapFn = null;
   let showToastFn = null;
@@ -18,6 +19,7 @@
   let pendingMountOps = 0;
 
   let mountedBox = false;
+  let boundSelectNode = null;
   const el = (id) => document.getElementById(id);
 
   function mk(tag, attrs = {}, children = []) {
@@ -138,9 +140,9 @@
   }
 
   function syncSelect(sel, entries, prevSig, setSig) {
-    if (!sel) return;
+    if (!sel) return false;
     const sig = entries.map((e) => `${e.value}\u0000${e.label}`).join('\u0001');
-    if (sig === prevSig && sel.options.length === entries.length) return;
+    if (sig === prevSig && sel.options.length === entries.length) return false;
     setSig(sig);
     const frag = document.createDocumentFragment();
     for (const entry of entries) {
@@ -150,6 +152,7 @@
       frag.appendChild(opt);
     }
     sel.replaceChildren(frag);
+    return true;
   }
 
   function renderChips(container, items, activeSet, kind, force = false) {
@@ -242,20 +245,20 @@
 
     const selGlobal = el('selDefaultSwap');
     if (selGlobal) {
-      syncSelect(selGlobal, buildGlobalOptions(agents, target), lastGlobalSig, (s) => {
+      const rebuilt = syncSelect(selGlobal, buildGlobalOptions(agents, target), lastGlobalSig, (s) => {
         lastGlobalSig = s;
       });
-      if (document.activeElement !== selGlobal && selGlobal.value !== target) {
+      if (rebuilt || (document.activeElement !== selGlobal && selGlobal.value !== target)) {
         selGlobal.value = target;
       }
     }
 
     const selConv = el('selConvSwap');
     if (selConv) {
-      syncSelect(selConv, buildConvOptions(agents, convKernel, target), lastConvSig, (s) => {
+      const rebuilt = syncSelect(selConv, buildConvOptions(agents, convKernel, target), lastConvSig, (s) => {
         lastConvSig = s;
       });
-      if (document.activeElement !== selConv && selConv.value !== convKernel) {
+      if (rebuilt || (document.activeElement !== selConv && selConv.value !== convKernel)) {
         selConv.value = convKernel;
       }
     }
@@ -344,18 +347,21 @@
 
   function bindSwapEvents({ patchState, apiCall, renderSnapshot, showToast } = {}) {
     ensureKernelMountDom();
+    patchStateFn = patchState || null;
     apiCallFn = apiCall || null;
     renderSnapFn = renderSnapshot || null;
     showToastFn = showToast || null;
 
     const selGlobal = el('selDefaultSwap');
-    if (selGlobal && typeof patchState === 'function') {
-      selGlobal.addEventListener('change', (ev) => {
-        const val = String(ev.target.value || '').trim();
-        const status = val ? `已将全局默认内核设为「${val}」` : '已关闭全局默认内核换芯';
-        void patchState({ defaultAgentSwapTarget: val }, status);
-      });
-    }
+    if (!selGlobal || boundSelectNode === selGlobal) return;
+    boundSelectNode = selGlobal;
+
+    selGlobal.addEventListener('change', (ev) => {
+      if (typeof patchStateFn !== 'function') return;
+      const val = String(ev.target.value || '').trim();
+      const status = val ? `已将全局默认内核设为「${val}」` : '已关闭全局默认内核换芯';
+      void patchStateFn({ defaultAgentSwapTarget: val }, status);
+    });
 
     const selConv = el('selConvSwap');
     if (selConv) {

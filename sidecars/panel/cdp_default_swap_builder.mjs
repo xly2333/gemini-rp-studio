@@ -65,7 +65,7 @@ export function sanitizeBundleForClient(input) {
 }
 
 /**
- * 浏览器端自包含的 URL / HTTP / JSON 助手函数（经 .toString() 注入）。
+ * 浏览器端自包含的 URL / HTTP / JSON / 载荷变形助手函数（经 .toString() 注入）。
  */
 export function defaultSwapClientHelpers(w, svc) {
   const clone = (v) => {
@@ -120,6 +120,15 @@ export function defaultSwapClientHelpers(w, svc) {
     const u = parseUrl(url); if (!u || (w.location?.origin && w.location.origin !== 'null' && u.origin !== w.location.origin)) return '';
     const i = u.pathname.indexOf(svc); return i === -1 ? '' : u.pathname.slice(i + svc.length).split('/')[0] || '';
   };
+  const getWsMethod = (msg) => {
+    if (!msg || typeof msg !== 'object') return '';
+    if (typeof msg.procedure === 'string') {
+      return (!msg.type || msg.type === 'start') && msg.procedure.startsWith(svc) ? msg.procedure.slice(svc.length).split('/')[0] || '' : '';
+    }
+    const r = String(msg.method || msg.serviceMethod || '');
+    const c = r && !r.startsWith('/') ? `/${r}` : r;
+    return c.startsWith(svc) ? c.slice(svc.length).split('/')[0] || '' : '';
+  };
   const getHdr = (h, name) => {
     const t = name.toLowerCase(); if (!h) return '';
     if (typeof h.get === 'function') return String(h.get(name) || h.get(t) || '');
@@ -148,10 +157,77 @@ export function defaultSwapClientHelpers(w, svc) {
     if (init?.headers) new Headers(init.headers).forEach((v, k) => headers.set(k, v));
     headers.delete('content-length'); if (!headers.has('content-type')) headers.set('content-type', 'application/json');
     const body = kind === 'buffer' ? new TextEncoder().encode(text).buffer : kind === 'view' ? new TextEncoder().encode(text) : text;
-    if (kind === 'request' && typeof Request === 'function' && input instanceof Request) return { input: new Request(input, { headers, body }), init: undefined };
+    if (kind === 'request' && typeof Request === 'function' && input instanceof Request) {
+      return { input: new Request(input, { ...(init && typeof init === 'object' ? init : {}), headers, body }), init: undefined };
+    }
     return { input, init: { ...(init && typeof init === 'object' ? init : {}), headers, body } };
   };
-  return { clone, normBundle, isConnectWs, getMethod, isJsonReq, readBody, rebuildReq };
+  const hasScript = (p) => Boolean(p && (p.agentScriptItem || p.agentScript || p.selectedAgentScript));
+  const MAINLINE_TYPES = new Set([0, '', 'CORTEX_TRAJECTORY_TYPE_UNSPECIFIED', 'CORTEX_TRAJECTORY_TYPE_USER_MAINLINE', 'CORTEX_TRAJECTORY_TYPE_CASCADE', 'CORTEX_TRAJECTORY_TYPE_INTERACTIVE_CASCADE']);
+  const isNonMainlineStart = (p) => {
+    if (!p || typeof p !== 'object') return false;
+    if (hasScript(p) || p.parentConversationId || p.parentId || p.parentTrajectoryId || p.sideQuestion || p.baseTrajectoryIdentifier || p.subagentDescriptor || p.agentPath || p.activeProfile) return true;
+    const tt = p.trajectoryType;
+    return tt !== undefined && tt !== null && !MAINLINE_TYPES.has(tt);
+  };
+  const ensureP = (o) => {
+    if (!o.cascadeConfig || typeof o.cascadeConfig !== 'object') o.cascadeConfig = {};
+    if (!o.cascadeConfig.plannerConfig || typeof o.cascadeConfig.plannerConfig !== 'object') o.cascadeConfig.plannerConfig = {};
+    return o.cascadeConfig.plannerConfig;
+  };
+  const withPromptCust = (p, orc) => {
+    if (!orc) return clone(p || {});
+    const n = clone(p || {});
+    ensureP(n).promptSectionCustomizationConfig = clone(orc);
+    return n;
+  };
+  const applyMixin = (payload, mixin, pol, strip) => {
+    const n = clone(payload || {});
+    if (strip) delete n.customAgentSpec;
+    else if (n.customAgentSpec && typeof n.customAgentSpec === 'object' && 'customAgent' in n.customAgentSpec) delete n.customAgentSpec.customAgent;
+    const pc = ensureP(n);
+    if (mixin) pc.declarativeMixinConfig = clone(mixin);
+    if (pol.discoveryConfig) pc.customizationDiscoveryConfig = clone(pol.discoveryConfig);
+    if (pol.mcpToolConfig) pc.toolConfig = { ...(pc.toolConfig && typeof pc.toolConfig === 'object' ? pc.toolConfig : {}), mcp: clone(pol.mcpToolConfig) };
+    return n;
+  };
+  const applyOverlay = (payload, pol, strip) => {
+    const n = applyMixin(payload, null, pol, strip);
+    if (pol.hintText) {
+      const pc = ensureP(n);
+      const prevC = pc.promptSectionCustomizationConfig && typeof pc.promptSectionCustomizationConfig === 'object' ? pc.promptSectionCustomizationConfig : {};
+      const prevAdd = Array.isArray(prevC.addPromptSections) ? prevC.addPromptSections : [];
+      pc.promptSectionCustomizationConfig = { ...prevC, addPromptSections: [...prevAdd, { promptSection: { title: 'Available Mounts', content: pol.hintText } }] };
+    }
+    return n;
+  };
+  const loadSwappedStorage = (key, max, swappedSet, baseHashMap) => {
+    try {
+      const arr = JSON.parse(w.sessionStorage?.getItem(key) || '[]');
+      if (!Array.isArray(arr)) return;
+      for (const item of arr.slice(-max)) {
+        if (Array.isArray(item)) {
+          const id = String(item[0] || '').trim();
+          const h = String(item[1] || '').trim();
+          if (id) { swappedSet.add(id); if (h) baseHashMap.set(id, h); }
+        } else {
+          const id = String(item || '').trim();
+          if (id) swappedSet.add(id);
+        }
+      }
+    } catch {}
+  };
+  const saveSwappedStorage = (key, max, swappedSet, baseHashMap) => {
+    try {
+      const pairs = Array.from(swappedSet).slice(-max).map((id) => [id, baseHashMap.get(id) || '']);
+      w.sessionStorage?.setItem(key, JSON.stringify(pairs));
+    } catch {}
+  };
+  return {
+    clone, normBundle, isConnectWs, getMethod, getWsMethod, isJsonReq, readBody, rebuildReq,
+    hasScript, isNonMainlineStart, ensureP, withPromptCust, applyMixin, applyOverlay,
+    loadSwappedStorage, saveSwappedStorage,
+  };
 }
 
 export function buildClientDefaultSwapScript(installerFn, profileOrBundle = null) {

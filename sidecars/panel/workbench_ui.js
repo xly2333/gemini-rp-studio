@@ -299,17 +299,19 @@ function bindWorkbenchEvents({ apiCall, renderSnapshot, showToast }) {
 
   document.querySelectorAll('[data-lore-mode]').forEach((btn) => {
     btn.addEventListener('click', async () => {
-      currentLoreMode = btn.dataset.loreMode;
+      const nextMode = btn.dataset.loreMode;
       const text = el('textareaLore')?.value || '';
       try {
         const snap = await wbApiCall('/api/lore', 'POST', {
           text,
-          injectMode: currentLoreMode,
+          injectMode: nextMode,
         });
-        loreDirty = false;
-        lastSavedLoreText = String(snap?.lore?.text || '');
+        const saved = String(snap?.lore?.text || '');
+        const cur = el('textareaLore')?.value ?? '';
+        loreDirty = cur !== text && cur !== saved;
+        lastSavedLoreText = saved;
         if (wbRenderSnapshot) wbRenderSnapshot(snap);
-        if (wbShowToast) wbShowToast(`便签注入模式: ${currentLoreMode}`);
+        if (wbShowToast) wbShowToast(`便签注入模式: ${nextMode}`);
       } catch (err) {
         if (wbShowToast) wbShowToast(err.message, true);
       }
@@ -323,8 +325,10 @@ function bindWorkbenchEvents({ apiCall, renderSnapshot, showToast }) {
         text,
         injectMode: currentLoreMode,
       });
-      loreDirty = false;
-      lastSavedLoreText = String(snap?.lore?.text || '');
+      const saved = String(snap?.lore?.text || '');
+      const cur = el('textareaLore')?.value ?? '';
+      loreDirty = cur !== text && cur !== saved;
+      lastSavedLoreText = saved;
       if (wbRenderSnapshot) wbRenderSnapshot(snap);
       if (wbShowToast) wbShowToast(text.trim() ? '会话设定便签已保存' : '已清空本会话设定便签');
     } catch (err) {

@@ -111,17 +111,28 @@ export function buildAvailableMountsHint(
     .map((s) => s.name)
     .slice(0, 10);
   const ctlPath = path.join(PLUGIN_ROOT, 'scripts', 'ctl.mjs').replace(/\\/g, '/');
-
-  const lines = [
-    '<available_mounts>',
-    `kernels: ${kernelList.join(', ') || 'none'}`,
-    `unmounted_mcps: ${mcpList.join(', ') || 'none'}`,
-    `unmounted_skills: ${skillNames.join(', ') || 'none'}`,
+  const head = '<available_mounts>';
+  const tailLines = [
     `list: node "${ctlPath}" mount list`,
     `mount: node "${ctlPath}" mount add --mcp <id> [--skill <id>] [--auto-continue]`,
     '</available_mounts>',
   ];
-  return lines.join('\n').slice(0, 580);
+  const fixedLen = head.length + tailLines.join('\n').length + 2;
+  const budget = Math.max(0, 580 - fixedLen);
+  const clipLine = (label, items, maxLen) => {
+    const prefix = `${label}: `;
+    if (maxLen <= prefix.length + 4) return `${prefix}none`;
+    const body = items.length ? items.join(', ') : 'none';
+    const avail = maxLen - prefix.length;
+    return body.length <= avail ? `${prefix}${body}` : `${prefix}${body.slice(0, Math.max(0, avail - 3)).replace(/[,\s]+$/, '')}...`;
+  };
+  const perLine = Math.max(24, Math.floor((budget - 2) / 3));
+  const midLines = [
+    clipLine('kernels', kernelList, perLine),
+    clipLine('unmounted_mcps', mcpList, perLine),
+    clipLine('unmounted_skills', skillNames, Math.max(24, budget - 2 - perLine * 2)),
+  ];
+  return [head, ...midLines, ...tailLines].join('\n');
 }
 
 function appendHintToPromptContent(content, hint) {
@@ -319,16 +330,17 @@ export function buildSwapRuntimeBundle(globalTarget = '', env = process.env) {
   const deps = { inventory, agents };
   const safeGlobal = sanitizeSwapTarget(globalTarget);
 
-  const globalDefault = safeGlobal
-    ? compileMountProfile(
-        {
-          kernelTarget: safeGlobal,
-          aiSelfMountHintEnabled: store.aiSelfMountHintEnabled,
-        },
-        env,
-        deps
-      )
-    : null;
+  const globalDefault =
+    safeGlobal || store.aiSelfMountHintEnabled
+      ? compileMountProfile(
+          {
+            kernelTarget: safeGlobal,
+            aiSelfMountHintEnabled: store.aiSelfMountHintEnabled,
+          },
+          env,
+          deps
+        )
+      : null;
 
   let pendingNewConv = null;
   if (store.pendingNewConv) {

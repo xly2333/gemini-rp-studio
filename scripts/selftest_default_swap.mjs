@@ -267,7 +267,11 @@ async function main() {
       ws.emit(JSON.stringify({ streamId: 's1', type: 'headers' }));
       ws.emit(JSON.stringify({ streamId: 's1', type: 'data', payload: { cascadeId: 'conv-ws-1' } }));
       ws.emit(JSON.stringify({ streamId: 's1', type: 'end', statusCode: 200 }));
-      assert.ok(JSON.parse(store.get('__rpStudioDefaultSwappedConvs')).includes('conv-ws-1'));
+      assert.ok(
+        JSON.parse(store.get('__rpStudioDefaultSwappedConvs')).some((x) =>
+          Array.isArray(x) ? x[0] === 'conv-ws-1' : x === 'conv-ws-1'
+        )
+      );
 
       ws.send(wsFrame('s2', 'SendUserCascadeMessage', {
         cascadeId: 'conv-ws-1',

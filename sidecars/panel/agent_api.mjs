@@ -133,17 +133,24 @@ export function applyLinkedProfileAfterLaunch(agentName, linkedProfile, convId, 
     return 'cleared_tech';
   }
 
+  const isFromExistingConv = Boolean(scope.conversationId);
   const curr = loadEffectiveState(convId, env);
   if (agentName === 'rp-pure' || agentName === 'rp-worldbook') {
     if (curr.profile !== 'tech' || curr.spacerMode > 0) {
       lorePresets.cloneSessionToNextNewChat(convId, env);
+      if (curr.profile === 'tech') {
+        stagePresetForNextNewChat(
+          { ...curr, profile: mode, forceReanchorSeq: 0, lastMitigation: null },
+          env
+        );
+      }
       return 'cloned_to_next_new_chat';
     }
     stagePresetForNextNewChat(
       { ...curr, profile: mode, forceReanchorSeq: 0, lastMitigation: null },
       env
     );
-    clearPendingLore(env);
+    if (isFromExistingConv) clearPendingLore(env);
     return `staged_${mode}`;
   }
 
@@ -151,7 +158,7 @@ export function applyLinkedProfileAfterLaunch(agentName, linkedProfile, convId, 
     { ...curr, profile: mode, forceReanchorSeq: 0, lastMitigation: null },
     env
   );
-  clearPendingLore(env);
+  if (isFromExistingConv) clearPendingLore(env);
   return `staged_${mode}`;
 }
 

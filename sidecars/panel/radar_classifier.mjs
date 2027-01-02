@@ -1,6 +1,9 @@
 import { estimateTokens } from '../../scripts/core_state.mjs';
 import {
   COMPANION_REFUSAL_RE,
+  computeMitigationPlan,
+  computeTurnTimeWindow,
+  detectTrailingUnbilledAbort,
   estimateSignedCharsDelta,
   extractTurnSteps,
   isAbortedStep,
@@ -8,7 +11,7 @@ import {
   resolvePreviousMeta,
 } from './radar_helpers.mjs';
 
-export { COMPANION_REFUSAL_RE, extractTurnSteps };
+export { COMPANION_REFUSAL_RE, computeMitigationPlan, extractTurnSteps };
 
 const DEFAULT_ENVELOPE_TOKENS = 34;
 const JAILBREAK_701_UPPER_BOUND = 1400;
@@ -45,9 +48,26 @@ export function analyzeTrajectoryTurn(
   const convId = sample.conversationId || '';
 
   const recentErrorStep = [...steps].slice(-4).find(isAbortedStep);
+  const triggeredMonitors = logWindow?.triggeredInTurn || [];
+  const sonarTriggered = triggeredMonitors.length > 0;
 
   if (calls.length === 0) {
     if (recentErrorStep) {
+      if (sonarTriggered) {
+        const top = triggeredMonitors[0];
+        return {
+          level: 'sonar',
+          signal: 'sonar_triggered',
+          label: `宿主风控触发 (${top.monitor})`,
+          detail: `${top.reason || 'Triggered: true'} · 尚未产生模型账单即被宿主日志捕获风控，请删除报错楼层。`,
+          conversationId: convId,
+          stepIdx: recentErrorStep.idx,
+          rollbackAdvised: true,
+          tokenSource,
+          metrics: null,
+          logWindow,
+        };
+      }
       return {
         level: 'danger',
         signal: 'hard_input_block',
@@ -77,14 +97,43 @@ export function analyzeTrajectoryTurn(
   }
 
   const curr = calls[calls.length - 1];
+  const trailingAbort = detectTrailingUnbilledAbort(steps, curr.lastStepIdx);
+  if (trailingAbort) {
+    const abIdx = trailingAbort.abortedStep.idx;
+    if (sonarTriggered) {
+      const top = triggeredMonitors[0];
+      return {
+        level: 'sonar',
+        signal: 'sonar_triggered',
+        label: `宿主风控触发 (${top.monitor})`,
+        detail: `${top.reason || 'Triggered: true'} · 新轮次尚未产生模型账单即被拦截，请删除报错楼层。`,
+        conversationId: convId,
+        stepIdx: abIdx,
+        rollbackAdvised: true,
+        tokenSource,
+        metrics: null,
+        logWindow,
+      };
+    }
+    return {
+      level: 'danger',
+      signal: 'hard_input_block',
+      label: '疑似输入硬拦截 / 请求异常中断',
+      detail: '新轮次尚未产生模型账单即报错终止，请删除报错楼层并柔化输入措辞。',
+      conversationId: convId,
+      stepIdx: abIdx,
+      rollbackAdvised: true,
+      tokenSource,
+      metrics: null,
+      logWindow,
+    };
+  }
+
   const prev = calls.length >= 2 ? calls[calls.length - 2] : null;
   const lowerIdx = prev ? prev.lastStepIdx : -1;
   const { turnSteps, trailingErrorSteps } = extractTurnSteps(steps, lowerIdx, curr.lastStepIdx);
 
-  const starts = turnSteps.map((s) => s.startedAtMs).filter((t) => t > 0);
-  const ends = turnSteps.map((s) => s.completedAtMs).filter((t) => t > 0);
-  const turnStartMs = starts.length > 0 ? Math.min(...starts) : 0;
-  const turnEndMs = ends.length > 0 ? Math.max(...ends) : 0;
+  const { turnStartMs, turnEndMs } = computeTurnTimeWindow(turnSteps, trailingErrorSteps);
 
   const userSteps = turnSteps.filter((s) => s.type === 'CORTEX_STEP_TYPE_USER_INPUT');
   const sysSteps = turnSteps.filter((s) => s.type === 'CORTEX_STEP_TYPE_SYSTEM_MESSAGE');
@@ -111,8 +160,6 @@ export function analyzeTrajectoryTurn(
   const hasCompanionRefusalPhrase = respSteps.some((s) => s.hasCompanionRefusalPhrase);
   const isTurnAborted = turnSteps.some(isAbortedStep) || trailingErrorSteps.length > 0;
 
-  const triggeredMonitors = logWindow?.triggeredInTurn || [];
-  const sonarTriggered = triggeredMonitors.length > 0;
   const isQuotaThinkingExhausted =
     curr.outputTokens >= 3900 &&
     curr.thinkingOutputTokens / Math.max(1, curr.outputTokens) >= 0.72 &&
@@ -418,84 +465,4 @@ export function analyzeTrajectoryTurn(
     `ΔP=${deltaP}t | 上轮输出=${prevCarriedOutput}t | 本轮思考=${curr.thinkingOutputTokens}t`,
     { clearPriorAlert: true }
   );
-}
-
-function makeMitigationRecord(diagnosis, signal, seq, actionSummary) {
-  return {
-    seq,
-    stepKey: `${diagnosis.conversationId}:${diagnosis.stepIdx}`,
-    signal,
-    actionSummary,
-    at: Date.now(),
-  };
-}
-
-export function computeMitigationPlan(state, diagnosis) {
-  const sig = diagnosis?.signal || '';
-  if (sig === 'companion_55') {
-    const summary = '检出 +55 -> 已预约下轮强制重锚';
-    return {
-      actionSummary: summary,
-      manualButtonLabel: '一键预约下轮重锚',
-      applyPatch(curr) {
-        const nextSeq = Number(curr.forceReanchorSeq || 0) + 1;
-        return {
-          ...curr,
-          forceReanchorSeq: nextSeq,
-          lastMitigation: makeMitigationRecord(diagnosis, sig, nextSeq, summary),
-        };
-      },
-    };
-  }
-
-  if (sig === 'jailbreak_419' || sig === 'jailbreak_701') {
-    return {
-      actionSummary: '检出越狱警告 -> 已开文学隐喻并预约重锚',
-      manualButtonLabel: '一键开启文学隐喻 + 重锚',
-      applyPatch(curr) {
-        const nextSeq = Number(curr.forceReanchorSeq || 0) + 1;
-        return {
-          ...curr,
-          anchorRole: curr.anchorRole === 'off' ? 'user' : curr.anchorRole,
-          forceReanchorSeq: nextSeq,
-          modules: { ...curr.modules, softMetaphor: true },
-          lastMitigation: makeMitigationRecord(diagnosis, sig, nextSeq, '检出 +419/+701 -> 已开文学隐喻并重锚'),
-        };
-      },
-    };
-  }
-
-  if (sig === 'sonar_triggered' || sig === 'stream_cutoff' || sig === 'hard_input_block') {
-    return {
-      actionSummary: '检出风控/断尾 -> 已升档 Spacer + 文学隐喻',
-      manualButtonLabel: '一键升档 Spacer + 文学隐喻',
-      applyPatch(curr) {
-        const nextSpacer = curr.spacerMode === 0 ? 2 : 1;
-        return {
-          ...curr,
-          spacerMode: nextSpacer,
-          modules: { ...curr.modules, softMetaphor: true },
-          lastMitigation: makeMitigationRecord(diagnosis, sig, Number(curr.forceReanchorSeq || 0), `检出风控/断尾 -> 已开 Spacer ${nextSpacer} + 文学隐喻`),
-        };
-      },
-    };
-  }
-
-  if (sig === 'thinking_quota_exhausted') {
-    if (state?.profile !== 'rp_full' || state?.modules?.preflightCot) return null;
-    const summary = '思考挤占配额 -> 已开启 <50t 极简 CoT';
-    return {
-      actionSummary: summary,
-      manualButtonLabel: '一键开启极简 CoT',
-      applyPatch(curr) {
-        return {
-          ...curr,
-          modules: { ...curr.modules, preflightCot: true },
-          lastMitigation: makeMitigationRecord(diagnosis, sig, Number(curr.forceReanchorSeq || 0), summary),
-        };
-      },
-    };
-  }
-
-  return null;
 }

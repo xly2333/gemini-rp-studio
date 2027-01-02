@@ -91,7 +91,7 @@ async function main() {
   const { root, env } = createMockEnv();
   try {
     await check('1. 非主线/派生 StartCascade 全面旁路与后续消息透传 + destroy 清理监听', () => {
-      assert.equal(DEFAULT_SWAP_VERSION, '1.9.2-swap.1');
+      assert.equal(DEFAULT_SWAP_VERSION, '1.9.8-swap.1');
       saveState({ defaultAgentSwapTarget: 'alpha-core' }, env);
       const bundle = buildSwapRuntimeBundle('alpha-core', env);
       const { win, MockWS, wsSent, getRemovedCount } = createMockWindow();

@@ -9,12 +9,16 @@ import {
   existsSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
+  realpathSync,
   renameSync,
   rmSync,
+  statSync,
   writeFileSync,
 } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadState } from './core_state.mjs';
 import { collectActiveDelimiters } from './session_scope.mjs';
 import { buildClientCleanerScript } from '../sidecars/panel/cdp_cleaner.mjs';
@@ -98,6 +102,43 @@ function atomicCopyFile(srcPath, dstPath) {
   }
 }
 
+export function buildUnpackArgs(asarPath) {
+  const unpackedDir = `${asarPath}.unpacked`;
+  if (!existsSync(unpackedDir)) return [];
+  let st;
+  try {
+    st = statSync(unpackedDir);
+  } catch {
+    return [];
+  }
+  if (!st.isDirectory()) return [];
+  let entries = [];
+  try {
+    entries = readdirSync(unpackedDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  const dirs = [];
+  const files = [];
+  for (const ent of entries) {
+    if (!ent?.name) continue;
+    if (ent.isDirectory()) dirs.push(ent.name);
+    else if (ent.isFile()) files.push(ent.name);
+  }
+  const args = [];
+  if (dirs.length === 1) {
+    args.push('--unpack-dir', dirs[0]);
+  } else if (dirs.length > 1) {
+    args.push('--unpack-dir', `{${dirs.join(',')}}`);
+  }
+  if (files.length === 1) {
+    args.push('--unpack', files[0]);
+  } else if (files.length > 1) {
+    args.push('--unpack', `{${files.join(',')}}`);
+  }
+  return args;
+}
+
 function main() {
   const mode = process.argv[2] || '--status';
   const asarPath = resolveAsarPath();
@@ -176,7 +217,7 @@ function main() {
         src = src.slice(0, startIdx) + src.slice(endIdx + PATCH_MARKER_END.length);
       }
       writeFileSync(mainJsPath, `${src.trimEnd()}\n${hookSnippet}`, 'utf8');
-      runAsarCli(['pack', workDir, stagedAsar]);
+      runAsarCli(['pack', workDir, stagedAsar, ...buildUnpackArgs(asarPath)]);
       renameSync(stagedAsar, asarPath);
       console.log('[RP Studio] app.asar 离线补丁原子写入完成。重启 Antigravity 生效。');
     } finally {
@@ -190,4 +231,28 @@ function main() {
   process.exit(1);
 }
 
-main();
+function normalizeEntryPath(filePath) {
+  const resolved = path.resolve(filePath);
+  let real = resolved;
+  try {
+    real = realpathSync(resolved);
+  } catch {}
+  return process.platform === 'win32' ? real.toLowerCase() : real;
+}
+
+function isDirectEntry() {
+  if (!process.argv[1]) return false;
+  try {
+    const selfPath = fileURLToPath(import.meta.url);
+    return normalizeEntryPath(process.argv[1]) === normalizeEntryPath(selfPath);
+  } catch {
+    const argvHref = pathToFileURL(path.resolve(process.argv[1])).href;
+    return process.platform === 'win32'
+      ? argvHref.toLowerCase() === import.meta.url.toLowerCase()
+      : argvHref === import.meta.url;
+  }
+}
+
+if (isDirectEntry()) {
+  main();
+}

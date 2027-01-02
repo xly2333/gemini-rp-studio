@@ -118,9 +118,11 @@ export function handleMountCommand(args, { convId = '', forceGlobal = false, asJ
     }
     const snapBefore = buildPublicMountsSnapshot(convId, gState.defaultAgentSwapTarget, env);
     if (forceGlobal) {
-      const nextGlobal = ['off', 'main', 'default', 'none', 'inherit', 'global'].includes(rawTarget)
-        ? ''
-        : normalizeMountKernel(rawTarget);
+      const isResetKeyword = ['off', 'main', 'default', 'none', 'inherit', 'global'].includes(rawTarget);
+      const nextGlobal = isResetKeyword ? '' : normalizeMountKernel(rawTarget);
+      if (!isResetKeyword && !nextGlobal) {
+        throw new Error(`无效的内核名称: ${rawTarget}`);
+      }
       if (nextGlobal && !snapBefore.availableKernels.some((k) => k.name === nextGlobal)) {
         throw new Error(`未找到主代理内核: ${rawTarget}`);
       }

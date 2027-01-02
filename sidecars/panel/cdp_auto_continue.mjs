@@ -33,33 +33,66 @@ function buildCheckIdleScript(cascadeId) {
   })()`;
 }
 
-function buildSendContinueScript(cascadeId, promptText) {
+export function buildSendContinueScript(cascadeId, promptText, ticketId = '') {
   const safeId = JSON.stringify(String(cascadeId || ''));
   const safePrompt = JSON.stringify(String(promptText || ''));
+  const safeTicket = JSON.stringify(String(ticketId || ''));
   return `(async () => {
     const cid = ${safeId};
     const text = ${safePrompt};
+    const tid = ${safeTicket};
+    const tMap = (window.__rpStudioAutoContinueTickets ||= new Map());
+    if (tid) {
+      const prevSt = tMap.get(tid);
+      if (prevSt === 'done') return { ok: true, deduplicated: true, status: 200 };
+      if (prevSt === 'inflight') return { ok: false, inflight: true, status: 0 };
+      tMap.delete(tid);
+      tMap.set(tid, 'inflight');
+      while (tMap.size > 64) {
+        const old = tMap.keys().next().value;
+        if (old === undefined) break;
+        tMap.delete(old);
+      }
+    }
     const csrf = String(window.__APP_CONFIG__?.csrfToken || '').trim();
     const headers = { 'Content-Type': 'application/json' };
     if (csrf) headers['x-codeium-csrf-token'] = csrf;
-    const planModel = window.__rpStudioDefaultSwap?.getLastPlanModel?.(cid) || 'MODEL_PLACEHOLDER_M535';
+    const swapApi = window.__rpStudioDefaultSwap;
+    const pctx = swapApi?.getLastPlannerContext?.(cid) || null;
+    const planModel = pctx?.planModel || swapApi?.getLastPlanModel?.(cid) || 'MODEL_PLACEHOLDER_M535';
+    const plannerConfig = { planModel };
+    if (pctx?.planExecuteConfig && typeof pctx.planExecuteConfig === 'object') {
+      plannerConfig.planExecuteConfig = pctx.planExecuteConfig;
+    }
+    const reqBody = {
+      cascadeId: cid,
+      items: [{ text }],
+      cascadeConfig: { plannerConfig },
+    };
+    if (pctx?.planExecute) {
+      reqBody.customAgentSpec = { builtinAgent: { defaultAgent: { planExecute: true } } };
+    }
     try {
       const r = await fetch('/exa.language_server_pb.LanguageServerService/SendUserCascadeMessage', {
         method: 'POST',
         credentials: 'same-origin',
         headers,
-        body: JSON.stringify({
-          cascadeId: cid,
-          items: [{ text }],
-          cascadeConfig: { plannerConfig: { planModel } },
-        }),
+        body: JSON.stringify(reqBody),
       });
-      if (!r.ok) return { ok: false, status: r.status };
+      if (!r.ok) {
+        if (tid) tMap.delete(tid);
+        return { ok: false, status: r.status };
+      }
       let d = null;
       try { d = await r.json(); } catch {}
       const bizOk = !(d && (d.error || d.code));
+      if (tid) {
+        if (bizOk) tMap.set(tid, 'done');
+        else tMap.delete(tid);
+      }
       return { ok: bizOk, status: r.status };
     } catch (e) {
+      if (tid) tMap.delete(tid);
       return { ok: false, status: 0, error: String(e?.message || e) };
     }
   })()`;
@@ -116,8 +149,8 @@ export async function processAutoContinueQueue({
 
       const sent = await evaluateOverCdpWebSocket(
         target.webSocketDebuggerUrl,
-        buildSendContinueScript(convId, ticket.prompt),
-        2500,
+        buildSendContinueScript(convId, ticket.prompt, ticket.ticketId),
+        9000,
         true
       );
       if (sent?.ok) {

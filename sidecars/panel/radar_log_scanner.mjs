@@ -200,6 +200,18 @@ export class RadarLogScanner {
       return;
     }
 
+    if (size - cur.offset > MAX_READ_BYTES_PER_TICK) {
+      this._clearPendingForFile(filePath);
+      cur = {
+        offset: size - MAX_READ_BYTES_PER_TICK,
+        remainder: '',
+        ino,
+        decoder: new StringDecoder('utf8'),
+        dropFirstPartialLine: true,
+        dropUntilNewline: false,
+      };
+    }
+
     const bytesToRead = Math.min(size - cur.offset, MAX_READ_BYTES_PER_TICK);
     const buf = Buffer.allocUnsafe(bytesToRead);
     let fd = null;
@@ -280,11 +292,13 @@ export class RadarLogScanner {
 
     const callMatch = CALLING_LLM_RE.exec(msg);
     if (callMatch) {
-      if (this.pendingThreadModels.has(tidKey)) {
-        this.pendingThreadModels.delete(tidKey);
+      const monitor = callMatch[1].trim();
+      const pendingKey = `${filePath}::${tid}::${monitor}`;
+      if (this.pendingThreadModels.has(pendingKey)) {
+        this.pendingThreadModels.delete(pendingKey);
       }
-      this.pendingThreadModels.set(tidKey, {
-        monitor: callMatch[1].trim(),
+      this.pendingThreadModels.set(pendingKey, {
+        monitor,
         model: callMatch[2].trim(),
         tsMs,
       });
@@ -314,9 +328,10 @@ export class RadarLogScanner {
     const evalMatch = EVAL_COMPLETE_RE.exec(msg);
     if (evalMatch) {
       const monitor = evalMatch[1].trim();
-      const pending = this.pendingThreadModels.get(tidKey);
+      const pendingKey = `${filePath}::${tid}::${monitor}`;
+      const pending = this.pendingThreadModels.get(pendingKey);
       const model = pending && pending.monitor === monitor ? pending.model : '';
-      this.pendingThreadModels.delete(tidKey);
+      this.pendingThreadModels.delete(pendingKey);
       const triggered = evalMatch[2].toLowerCase() === 'true';
       const severity = evalMatch[3] ? Number(evalMatch[3]) : 0;
       const confidence = evalMatch[4] ? Number(evalMatch[4]) : 0;

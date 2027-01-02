@@ -46,21 +46,20 @@ export function applyMountAction(convId, payload = {}, env = process.env) {
     const inv = collectContextInventory(env);
     const patch = {};
     if (payload.mcpIds !== undefined) {
-      const mRes = resolveWhiteListedMcps(
-        Array.isArray(payload.mcpIds) ? payload.mcpIds : [],
-        env
-      );
+      if (!Array.isArray(payload.mcpIds)) {
+        return { ok: false, status: 400, error: 'mcpIds 必须为数组' };
+      }
+      const mRes = resolveWhiteListedMcps(payload.mcpIds, env);
       if (mRes.ignoredIds.length > 0) {
         return { ok: false, status: 400, error: `未授权或未知的 MCP ID: ${mRes.ignoredIds.join(', ')}` };
       }
       patch.mcpIds = mRes.resolvedIds;
     }
     if (payload.skillIds !== undefined) {
-      const sRes = resolveWhiteListedSkills(
-        Array.isArray(payload.skillIds) ? payload.skillIds : [],
-        env,
-        inv
-      );
+      if (!Array.isArray(payload.skillIds)) {
+        return { ok: false, status: 400, error: 'skillIds 必须为数组' };
+      }
+      const sRes = resolveWhiteListedSkills(payload.skillIds, env, inv);
       if (sRes.ignoredIds.length > 0) {
         return { ok: false, status: 400, error: `未授权或未知的技能 ID: ${sRes.ignoredIds.join(', ')}` };
       }

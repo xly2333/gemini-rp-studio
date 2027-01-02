@@ -231,7 +231,7 @@ async function main() {
       assert.equal(bizFail.processed, 0);
       assert.ok(loadSessionMounts(env).autoContinueQueue['target-cid']);
 
-      assert.equal(DEFAULT_SWAP_VERSION, '1.9.2-swap.1');
+      assert.equal(DEFAULT_SWAP_VERSION, '1.9.8-swap.1');
       saveState({ defaultAgentSwapTarget: 'alpha-core' }, env);
       let removed = 0;
       class FakeWS {

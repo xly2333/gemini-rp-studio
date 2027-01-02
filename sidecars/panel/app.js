@@ -63,37 +63,31 @@ function resolveConversationId() {
 const SIDECAR_TOKEN = resolveSidecarToken();
 const PANEL_CONV_ID = resolveConversationId();
 
+function tagSnapshotMut(obj, reqMut) {
+  if (obj && typeof obj === 'object') {
+    try { Object.defineProperty(obj, '__rpReqMut', { value: reqMut, configurable: true }); } catch {}
+  }
+}
+
 async function apiCall(url, method = 'GET', body = undefined, opts = {}) {
   const upper = String(method || 'GET').toUpperCase();
-  if (upper !== 'GET' && !opts.isReadOnly) {
-    mutationSeq += 1;
-  }
+  if (upper !== 'GET' && !opts.isReadOnly) mutationSeq += 1;
+  const reqMut = mutationSeq;
   let targetUrl = url;
   if (upper === 'GET' && PANEL_CONV_ID && !/[?&]conversationId=/.test(targetUrl)) {
     targetUrl += `${targetUrl.includes('?') ? '&' : '?'}conversationId=${encodeURIComponent(PANEL_CONV_ID)}`;
   }
   const headers = { Accept: 'application/json' };
-  if (SIDECAR_TOKEN) {
-    headers['X-Sidecar-Token'] = SIDECAR_TOKEN;
-  }
-  if (PANEL_CONV_ID) {
-    headers['X-RP-Conv-Id'] = PANEL_CONV_ID;
-  }
-  const init = {
-    method: upper,
-    headers,
-  };
+  if (SIDECAR_TOKEN) headers['X-Sidecar-Token'] = SIDECAR_TOKEN;
+  if (PANEL_CONV_ID) headers['X-RP-Conv-Id'] = PANEL_CONV_ID;
+  const init = { method: upper, headers };
   if (typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function') {
     init.signal = AbortSignal.timeout(opts.timeoutMs || 8500);
   }
   if (body !== undefined) {
     headers['Content-Type'] = 'application/json';
     const payload =
-      body &&
-      typeof body === 'object' &&
-      !Array.isArray(body) &&
-      PANEL_CONV_ID &&
-      body.conversationId === undefined
+      body && typeof body === 'object' && !Array.isArray(body) && PANEL_CONV_ID && body.conversationId === undefined
         ? { ...body, conversationId: PANEL_CONV_ID }
         : body;
     init.body = JSON.stringify(payload);
@@ -105,19 +99,16 @@ async function apiCall(url, method = 'GET', body = undefined, opts = {}) {
   const rawText = await res.text();
   let data = {};
   if (rawText) {
-    try {
-      data = JSON.parse(rawText);
-    } catch {
-      data = { ok: false, error: rawText.slice(0, 140) };
-    }
+    try { data = JSON.parse(rawText); } catch { data = { ok: false, error: rawText.slice(0, 140) }; }
   }
-  if (!res.ok || data.ok === false) {
-    throw new Error(data.error || `请求失败 (HTTP ${res.status})`);
-  }
+  if (!res.ok || data.ok === false) throw new Error(data.error || `请求失败 (HTTP ${res.status})`);
+  tagSnapshotMut(data, reqMut);
+  if (data.snapshot) tagSnapshotMut(data.snapshot, reqMut);
   return data;
 }
 
-function renderSnapshot(snap) {
+function renderSnapshot(snap, opts = {}) {
+  if (!opts.force && snap && typeof snap.__rpReqMut === 'number' && snap.__rpReqMut < mutationSeq) return;
   currentSnapshot = snap;
   const { state, preview, estimatedTokens, cdp, platform } = snap;
   const scope = snap.scope || {
@@ -266,7 +257,7 @@ async function patchState(patch, toastText = '配置已保存') {
       if (toastText) showToast(toastText);
     }
   } catch (err) {
-    if (currentSnapshot) renderSnapshot(currentSnapshot);
+    if (reqApply === applySeq && currentSnapshot) renderSnapshot(currentSnapshot, { force: true });
     showToast(err.message, true);
   }
 }
@@ -276,7 +267,7 @@ async function refreshShortcutStatus() {
     const data = await apiCall('/api/cdp-shortcut', 'POST', { mode: 'status' }, { isReadOnly: true });
     const list = data.result?.shortcuts || [];
     shortcutEnabled = list.length > 0 && list.every((s) => s.enabled);
-    if (currentSnapshot) renderSnapshot(currentSnapshot);
+    if (currentSnapshot) renderSnapshot(currentSnapshot, { force: true });
   } catch {}
 }
 
@@ -297,7 +288,7 @@ function bindEvents() {
             : '已切为全局共享模式（对所有对话生效）'
         );
       } catch (err) {
-        if (currentSnapshot) renderSnapshot(currentSnapshot);
+        if (reqApply === applySeq && currentSnapshot) renderSnapshot(currentSnapshot, { force: true });
         showToast(err.message, true);
       }
     });
@@ -332,55 +323,26 @@ function bindEvents() {
     void patchState({ delimiter: val }, `分隔符已更新为 ${val}`);
   });
 
-  document.querySelectorAll('[data-anchor]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      void patchState({ anchorRole: btn.dataset.anchor }, `尾锚位置: ${btn.dataset.anchor}`);
+  for (const [sel, key, label] of [
+    ['[data-anchor]', 'anchorRole', '尾锚位置'],
+    ['[data-pov]', 'pov', '叙事视角'],
+    ['[data-prose]', 'proseVariant', '文风引擎'],
+  ]) {
+    document.querySelectorAll(sel).forEach((btn) => {
+      const v = btn.dataset[key === 'anchorRole' ? 'anchor' : key === 'proseVariant' ? 'prose' : 'pov'];
+      btn.addEventListener('click', () => void patchState({ [key]: v }, `${label}: ${v}`));
     });
-  });
+  }
 
-  document.querySelectorAll('[data-pov]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      void patchState({ pov: btn.dataset.pov }, `叙事视角: ${btn.dataset.pov}`);
-    });
-  });
-
-  document.querySelectorAll('[data-prose]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      void patchState({ proseVariant: btn.dataset.prose }, `文风引擎: ${btn.dataset.prose}`);
-    });
-  });
-
-  el('swInlineBadge').addEventListener('change', (ev) => {
-    void patchState({ showInlineBadge: ev.target.checked });
-  });
-
-  el('swCodeRepoGuard')?.addEventListener('change', (ev) => {
-    void patchState(
-      { codeRepoGuard: ev.target.checked },
-      ev.target.checked ? '已开启代码仓 0 注入防误触护栏' : '已允许在代码工程工作区内开启剧情注入'
-    );
-  });
-
-  el('swCdpCleaner').addEventListener('change', (ev) => {
-    void patchState(
-      { cdpCleanerEnabled: ev.target.checked },
-      ev.target.checked ? 'CDP 隐身已启用' : 'CDP 隐身已暂停'
-    );
-  });
-
-  el('swUiDecorator')?.addEventListener('change', (ev) => {
-    void patchState(
-      { uiDecoratorEnabled: ev.target.checked },
-      ev.target.checked ? '已开启纯文本状态栏与潜台词卡片美化' : '已关闭卡片视觉装饰'
-    );
-  });
-
-  el('swAgentBridge')?.addEventListener('change', (ev) => {
-    void patchState(
-      { customAgentBridgeEnabled: ev.target.checked },
-      ev.target.checked ? '已启用自定义主代理 /compact 与子代理补齐' : '已暂停自定义主代理补齐'
-    );
-  });
+  for (const [id, key, onMsg, offMsg] of [
+    ['swInlineBadge', 'showInlineBadge', '配置已保存', '配置已保存'],
+    ['swCodeRepoGuard', 'codeRepoGuard', '已开启代码仓 0 注入防误触护栏', '已允许在代码工程工作区内开启剧情注入'],
+    ['swCdpCleaner', 'cdpCleanerEnabled', 'CDP 隐身已启用', 'CDP 隐身已暂停'],
+    ['swUiDecorator', 'uiDecoratorEnabled', '已开启纯文本状态栏与潜台词卡片美化', '已关闭卡片视觉装饰'],
+    ['swAgentBridge', 'customAgentBridgeEnabled', '已启用自定义主代理 /compact 与子代理补齐', '已暂停自定义主代理补齐'],
+  ]) {
+    el(id)?.addEventListener('change', (ev) => void patchState({ [key]: ev.target.checked }, ev.target.checked ? onMsg : offMsg));
+  }
 
   document.querySelectorAll('input[data-module]').forEach((input) => {
     input.addEventListener('change', () => {
@@ -403,7 +365,7 @@ function bindEvents() {
       }
       showToast(`已标记本会话下一轮强制重锚 (#${snap.state.forceReanchorSeq})`);
     } catch (err) {
-      if (currentSnapshot) renderSnapshot(currentSnapshot);
+      if (reqApply === applySeq && currentSnapshot) renderSnapshot(currentSnapshot, { force: true });
       showToast(err.message, true);
     } finally {
       reanchorBtn.disabled = false;
@@ -443,7 +405,7 @@ function bindEvents() {
       const list = res.result?.shortcuts || [];
       const errors = list.filter((s) => s && s.error);
       shortcutEnabled = list.length > 0 && list.every((s) => s.enabled);
-      if (currentSnapshot) renderSnapshot(currentSnapshot);
+      if (currentSnapshot) renderSnapshot(currentSnapshot, { force: true });
       if (list.length === 0) {
         showToast('未找到 Antigravity 快捷方式（桌面/开始菜单/任务栏）', true);
       } else if (errors.length > 0) {

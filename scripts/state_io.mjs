@@ -52,6 +52,15 @@ export function sanitizeConvId(raw, fallback = '') {
   const s = String(raw || '').trim();
   if (!s) return fallback;
   if (!/^[A-Za-z0-9._:-]{1,128}$/.test(s)) return fallback;
+  if (
+    s === '__proto__' ||
+    s === 'prototype' ||
+    s === 'constructor' ||
+    Object.prototype.hasOwnProperty.call(Object.prototype, s) ||
+    s in Object.prototype
+  ) {
+    return fallback;
+  }
   return s;
 }
 
@@ -269,6 +278,8 @@ export function withFileLock(targetFile, fn) {
   const deadline = Date.now() + LOCK_TIMEOUT_MS;
   let acquired = false;
   let attempt = 0;
+  let lastErr = null;
+  let postTimeoutReclaimRetries = 0;
 
   while (true) {
     try {
@@ -288,12 +299,23 @@ export function withFileLock(targetFile, fn) {
       acquired = true;
       break;
     } catch (err) {
-      if (err?.code !== 'EEXIST') {
+      const code = err?.code;
+      if (code === 'EPERM' || code === 'EACCES' || code === 'EBUSY') {
+        lastErr = err;
+        const remaining = deadline - Date.now();
+        if (remaining <= 0) break;
+        const delay = Math.min(remaining, 12 + (attempt % 5) * 6);
+        attempt += 1;
+        sleepSyncMs(delay);
+        continue;
+      }
+      if (code !== 'EEXIST') {
         throw err;
       }
       const reclaimed = tryReclaimStaleLock(lockFile);
       const remaining = deadline - Date.now();
-      if (reclaimed && remaining > 0) {
+      if (reclaimed && (remaining > 0 || postTimeoutReclaimRetries < 1)) {
+        if (remaining <= 0) postTimeoutReclaimRetries += 1;
         attempt += 1;
         continue;
       }
@@ -307,7 +329,8 @@ export function withFileLock(targetFile, fn) {
   }
 
   if (!acquired) {
-    throw new Error(`Timed out acquiring file lock (${LOCK_TIMEOUT_MS}ms): ${lockFile}`);
+    const suffix = lastErr?.code ? ` (${lastErr.code})` : '';
+    throw new Error(`Timed out acquiring file lock (${LOCK_TIMEOUT_MS}ms)${suffix}: ${lockFile}`);
   }
 
   try {

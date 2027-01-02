@@ -1,16 +1,23 @@
 /**
- * 浏览器端 CDP 链式 RPC 桥接器 (Custom Agent Bridge v2 - WS + Fetch 双通道)。
+ * 浏览器端 CDP 链式 RPC 桥接器 (Custom Agent Bridge v1.9.8 - WS + Fetch 双通道)。
  * 为自定义主代理补齐内置 context_summary (/compact) 及按 invoke_subagent 门控的内置子代理。
+ * 注意：installAgentBridgeInWindowCore 经 .toString() 注入浏览器，严禁引用模块外词法变量。
  */
 
-export const AGENT_BRIDGE_VERSION = '1.6.3-bridge.2';
+import {
+  agentBridgeClientHelpers,
+  buildClientAgentBridgeScriptWithFn,
+} from './cdp_agent_bridge_helpers.mjs';
 
-export function installAgentBridgeInWindow(win, initialEnabled = true, options = null) {
-  const VERSION = '1.6.3-bridge.2';
+export const AGENT_BRIDGE_VERSION = '1.9.8-bridge.1';
+
+function installAgentBridgeInWindowCore(win, initialEnabled = true, options = null, helpersFactory = null) {
+  const VERSION = '1.9.8-bridge.1';
   const BUILTIN_SUBAGENTS = ['self', 'research', 'browser', 'image-generator'];
   const SVC = '/exa.language_server_pb.LanguageServerService/';
   const AGENT_TTL = 30000;
   const CONV_TTL = 15000;
+  const NEG_CONV_TTL = 3000;
   const TIMEOUT_MS = 1500;
 
   const w = win && typeof win === 'object' ? win : typeof globalThis !== 'undefined' ? globalThis : null;
@@ -22,11 +29,20 @@ export function installAgentBridgeInWindow(win, initialEnabled = true, options =
     }
   }
   if (typeof w.fetch !== 'function') return { skipped: 'no_fetch' };
+  if (typeof helpersFactory !== 'function') return { skipped: 'missing_helpers' };
 
   const prevApi = w.__rpStudioAgentBridge;
   if (prevApi && prevApi.version === VERSION && !prevApi.retired && typeof prevApi.update === 'function') {
     return { status: 'updated', version: VERSION, stats: prevApi.update(initialEnabled, options) };
   }
+  if (prevApi && typeof prevApi.destroy === 'function') {
+    try { prevApi.destroy(); } catch {}
+  }
+
+  const {
+    getUrl, getMethod, isConnectWs, mergeHeaders, isJsonReq,
+    getCsrf, readBody, cloneWsPayload, createCacheOps,
+  } = helpersFactory(w, SVC, BUILTIN_SUBAGENTS);
 
   const st = {
     enabled: Boolean(initialEnabled),
@@ -42,225 +58,14 @@ export function installAgentBridgeInWindow(win, initialEnabled = true, options =
     agentTask: null,
     convTask: null,
     wsQueues: new WeakMap(),
+    wsStartStreams: new WeakMap(),
+    wsAttached: new WeakSet(),
+    wsListeners: [],
     options: options && typeof options === 'object' ? { ...options } : {},
   };
 
-  const clone = (v) => {
-    if (v === null || typeof v !== 'object') return v;
-    try {
-      if (typeof structuredClone === 'function') return structuredClone(v);
-    } catch {}
-    try {
-      return JSON.parse(JSON.stringify(v));
-    } catch {
-      return v;
-    }
-  };
-
-  function buildPatch(agentCfg) {
-    if (!agentCfg || typeof agentCfg !== 'object' || !agentCfg.mixinConfig) return null;
-    const mixin = clone(agentCfg.mixinConfig);
-    const pre = Array.isArray(mixin.preInvocationHooks) ? mixin.preInvocationHooks.slice() : [];
-    if (!pre.some((h) => h && h.name === 'context_summary' && h.builtin === true)) {
-      pre.push({ name: 'context_summary', builtin: true });
-    }
-    mixin.preInvocationHooks = pre;
-
-    const tools = Array.isArray(mixin.tools) ? mixin.tools : [];
-    let disc = null;
-    if (tools.some((t) => t && t.name === 'invoke_subagent')) {
-      disc = agentCfg.customizationDiscovery && typeof agentCfg.customizationDiscovery === 'object'
-        ? clone(agentCfg.customizationDiscovery)
-        : {};
-      const ag = disc.agents && typeof disc.agents === 'object' ? { ...disc.agents } : {};
-      const names = Array.isArray(ag.builtinAgentNames) ? ag.builtinAgentNames.slice() : [];
-      for (const n of BUILTIN_SUBAGENTS) {
-        if (!names.includes(n)) names.push(n);
-      }
-      ag.builtinAgentNames = names;
-      disc.agents = ag;
-    }
-    return { declarativeMixinConfig: mixin, customizationDiscoveryConfig: disc };
-  }
-
-  function cacheItem(item, now = Date.now()) {
-    if (!item || typeof item !== 'object') return '';
-    const name = String(item.name || '').trim();
-    if (name && item.mainAgent === true && item.config?.agentConfig?.mixinConfig) {
-      st.agents.set(name, { entry: clone(item), exp: now + AGENT_TTL });
-    }
-    return name;
-  }
-
-  function ingestAgents(data) {
-    if (!data || !Array.isArray(data.agentScripts)) return;
-    const now = Date.now();
-    const map = new Map();
-    for (const item of data.agentScripts) {
-      const name = String(item?.name || '').trim();
-      if (name && item.mainAgent === true && item.config?.agentConfig?.mixinConfig) {
-        map.set(name, { entry: clone(item), exp: now + AGENT_TTL });
-      }
-    }
-    st.agents = map;
-    st.agentsAt = now;
-  }
-
-  function ingestTrajs(data) {
-    const sums = data?.trajectorySummaries;
-    if (!sums || typeof sums !== 'object') return;
-    const now = Date.now();
-    for (const [cid, s] of Object.entries(sums)) {
-      if (!cid) continue;
-      st.convs.set(cid, { name: String(s?.trajectoryMetadata?.agentScript?.name || '').trim(), exp: now + CONV_TTL });
-    }
-    st.convsAt = now;
-  }
-
-  function getAgent(name) {
-    const k = String(name || '').trim();
-    const h = k ? st.agents.get(k) : null;
-    if (!h) return null;
-    if (Date.now() > h.exp) {
-      st.agents.delete(k);
-      return null;
-    }
-    return h.entry;
-  }
-
-  function getConv(cid) {
-    const k = String(cid || '').trim();
-    const h = k ? st.convs.get(k) : null;
-    if (!h) return undefined;
-    if (Date.now() > h.exp) {
-      st.convs.delete(k);
-      return undefined;
-    }
-    return h.name;
-  }
-
-  function observeStart(parsed) {
-    if (!parsed || typeof parsed !== 'object') return { name: '', cid: '' };
-    const item = parsed.agentScriptItem || parsed.agentScript || parsed.selectedAgentScript || null;
-    const name = cacheItem(item) || String(item?.name || '').trim();
-    const cid = String(parsed.cascadeId || '').trim();
-    if (cid) st.convs.set(cid, { name, exp: Date.now() + CONV_TTL });
-    return { name, cid };
-  }
-
-  function patchPayload(payload) {
-    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return null;
-    const cid = String(payload.cascadeId || '').trim();
-    const sel = payload.selectedAgentScript;
-    const selName = String(sel?.name || '').trim();
-    if (sel && typeof sel === 'object') cacheItem(sel);
-
-    const agentName = selName || (cid ? getConv(cid) || '' : '');
-    const entry = agentName ? getAgent(agentName) : null;
-    const patch = entry ? buildPatch(entry.config?.agentConfig) : null;
-    if (!patch) return null;
-
-    const cc = payload.cascadeConfig && typeof payload.cascadeConfig === 'object' ? { ...payload.cascadeConfig } : {};
-    const pc = cc.plannerConfig && typeof cc.plannerConfig === 'object' ? { ...cc.plannerConfig } : {};
-    pc.declarativeMixinConfig = patch.declarativeMixinConfig;
-    if (patch.customizationDiscoveryConfig) pc.customizationDiscoveryConfig = patch.customizationDiscoveryConfig;
-    cc.plannerConfig = pc;
-    const next = { ...payload, cascadeConfig: cc };
-
-    if (sel && typeof sel === 'object' && sel.config?.agentConfig) {
-      const nextAc = { ...sel.config.agentConfig };
-      const sp = buildPatch(nextAc);
-      if (sp) {
-        nextAc.mixinConfig = sp.declarativeMixinConfig;
-        if (sp.customizationDiscoveryConfig) nextAc.customizationDiscovery = sp.customizationDiscoveryConfig;
-        next.selectedAgentScript = { ...sel, config: { ...sel.config, agentConfig: nextAc } };
-      }
-    }
-    return { agentName, payload: next };
-  }
-
-  const getUrl = (input) =>
-    typeof input === 'string'
-      ? input
-      : typeof URL === 'function' && input instanceof URL
-        ? input.href
-        : typeof input?.url === 'string'
-          ? input.url
-          : '';
-
-  function getMethod(urlStr) {
-    if (!urlStr || !urlStr.includes(SVC)) return '';
-    try {
-      const base = w.location?.origin || '';
-      if (base) {
-        const u = new URL(urlStr, base);
-        return u.origin === base && u.pathname.startsWith(SVC) ? u.pathname.slice(SVC.length) : '';
-      }
-    } catch {
-      return '';
-    }
-    return urlStr.slice(urlStr.indexOf(SVC) + SVC.length).split(/[?#]/)[0];
-  }
-
-  function isConnectWs(wsUrl) {
-    if (!wsUrl || !String(wsUrl).includes('/connect-websocket')) return false;
-    try {
-      const base = w.location?.origin || '';
-      const u = new URL(String(wsUrl), base || 'http://127.0.0.1');
-      if (!/\/connect-websocket(?:\/|$)/.test(u.pathname)) return false;
-      return !base || ((u.protocol === 'ws:' || u.protocol === 'wss:') && u.host === new URL(base).host);
-    } catch { return false; }
-  }
-
-  function mergeHeaders(input, init, dropLen = false, extra = null) {
-    const out = new Headers();
-    const copy = (src) => {
-      if (!src) return;
-      let entries;
-      if (typeof src.forEach === 'function') { entries = []; src.forEach((v, k) => entries.push([k, v])); }
-      else entries = Array.isArray(src) ? src : Object.entries(src);
-      for (const pair of entries) {
-        if (!Array.isArray(pair) || pair.length < 2 || pair[1] == null) continue;
-        const k = String(pair[0]);
-        if (!dropLen || k.toLowerCase() !== 'content-length') out.set(k, String(pair[1]));
-      }
-    };
-    copy(input?.headers); copy(init?.headers); copy(extra);
-    return out;
-  }
-
-  function isJsonReq(input, init) {
-    const ct = (mergeHeaders(input, init).get('content-type') || '').toLowerCase();
-    return !ct || ct.includes('application/json') || ct.includes('+json');
-  }
-
-  function getCsrf(input, init, extra = null) {
-    const m = mergeHeaders(input, init, false, extra);
-    const out = {};
-    for (const k of ['x-codeium-csrf-token', 'x-antigravity-csrf-token']) {
-      const v = m.get(k);
-      if (v) out[k] = v;
-    }
-    const fb = w.__APP_CONFIG__?.csrfToken;
-    if (fb && !out['x-codeium-csrf-token']) out['x-codeium-csrf-token'] = String(fb);
-    return out;
-  }
-
-  async function readBody(input, init) {
-    if (init && typeof init === 'object' && 'body' in init && init.body != null) {
-      const raw = init.body;
-      if (typeof raw === 'string') return { text: raw, kind: 'string' };
-      if (raw instanceof Uint8Array) return { text: new TextDecoder().decode(raw), kind: 'uint8' };
-      if (raw instanceof ArrayBuffer) return { text: new TextDecoder().decode(new Uint8Array(raw)), kind: 'buffer' };
-      return { text: '', kind: 'none' };
-    }
-    if (input && typeof input.clone === 'function') {
-      try {
-        return { text: await input.clone().text(), kind: 'request' };
-      } catch {}
-    }
-    return { text: '', kind: 'none' };
-  }
+  const { cacheItem, ingestAgents, ingestTrajs, getConv, observeStart, patchPayload } =
+    createCacheOps(st, AGENT_TTL, CONV_TTL);
 
   const nextFetch = w.fetch;
 
@@ -287,7 +92,7 @@ export function installAgentBridgeInWindow(win, initialEnabled = true, options =
     const now = Date.now();
     return {
       agents: now - st.agentsAt > AGENT_TTL,
-      convs: (forceConv && now - st.convsAt > CONV_TTL) || (Boolean(cid) && getConv(cid) === undefined && now - st.convsAt > CONV_TTL),
+      convs: (forceConv && now - st.convsAt > CONV_TTL) || (Boolean(cid) && getConv(cid) === undefined),
     };
   }
 
@@ -297,7 +102,10 @@ export function installAgentBridgeInWindow(win, initialEnabled = true, options =
     if (need.agents) {
       if (!st.agentTask) {
         st.agentTask = fetchRpc(urlStr, 'GetAgentScripts', csrf)
-          .then((d) => { if (d) ingestAgents(d); })
+          .then((d) => {
+            if (d) ingestAgents(d);
+            else st.agentsAt = Date.now() - AGENT_TTL + 5000;
+          })
           .finally(() => { st.agentTask = null; });
       }
       tasks.push(st.agentTask);
@@ -311,6 +119,9 @@ export function installAgentBridgeInWindow(win, initialEnabled = true, options =
       tasks.push(st.convTask);
     }
     if (tasks.length) await Promise.allSettled(tasks);
+    if (need.convs && cid && getConv(cid) === undefined) {
+      st.convs.set(cid, { name: '', exp: Date.now() + NEG_CONV_TTL });
+    }
   }
 
   const wrappedFetch = async function rpStudioAgentBridgeFetch(input, init) {
@@ -340,8 +151,8 @@ export function installAgentBridgeInWindow(win, initialEnabled = true, options =
       const res = await nextFetch.apply(this, arguments);
       try {
         if (res?.ok && typeof res.clone === 'function') {
-          res.clone().json().then((d) => {
-            const cid = String(d?.cascadeId || info.cid || '').trim();
+          await res.clone().json().then((d) => {
+            const cid = String(d?.cascadeId || d?.trajectoryId || d?.conversationId || info.cid || '').trim();
             if (cid) st.convs.set(cid, { name: info.name, exp: Date.now() + CONV_TTL });
           }).catch(() => {});
         }
@@ -382,7 +193,7 @@ export function installAgentBridgeInWindow(win, initialEnabled = true, options =
       st.lastAgent = patched.agentName;
 
       if (bodyInfo.kind === 'request' && typeof Request === 'function') {
-        return nextFetch.call(this, new Request(input, { headers, body: nextBody }));
+        return nextFetch.call(this, new Request(input, { ...(init && typeof init === 'object' ? init : {}), headers, body: nextBody }));
       }
       return nextFetch.call(this, input, { ...(init && typeof init === 'object' ? init : {}), headers, body: nextBody });
     } catch {
@@ -395,38 +206,123 @@ export function installAgentBridgeInWindow(win, initialEnabled = true, options =
   const nextWsSend = WS?.prototype && typeof WS.prototype.send === 'function' ? WS.prototype.send : null;
   let wrappedWsSend = null;
 
+  const attachWs = (ws) => {
+    if (!ws || typeof ws.addEventListener !== 'function' || st.wsAttached.has(ws)) return;
+    st.wsAttached.add(ws);
+    const onMsg = (ev) => {
+      if (st.retired || typeof ev?.data !== 'string') return;
+      try {
+        const msg = JSON.parse(ev.data);
+        const sid = msg?.streamId || msg?.id || msg?.requestId;
+        if (!sid) return;
+        const sMap = st.wsStartStreams.get(ws);
+        if (!sMap || !sMap.has(sid)) return;
+        const body = msg.payload || msg.response || msg.result || msg.data || null;
+        const cid = String(body?.cascadeId || body?.trajectoryId || body?.conversationId || body?.result?.cascadeId || '').trim();
+        if (cid) {
+          st.convs.set(cid, { name: sMap.get(sid), exp: Date.now() + CONV_TTL });
+          sMap.delete(sid);
+        }
+        if (msg.type === 'end' || msg.type === 'error') sMap.delete(sid);
+      } catch {}
+    };
+    const onClose = () => {
+      st.wsAttached.delete(ws);
+      st.wsStartStreams.delete(ws);
+      for (let i = st.wsListeners.length - 1; i >= 0; i -= 1) {
+        if (st.wsListeners[i].ws === ws) {
+          try { ws.removeEventListener?.('message', st.wsListeners[i].fn); } catch {}
+          st.wsListeners.splice(i, 1);
+        }
+      }
+    };
+    ws.addEventListener('message', onMsg);
+    ws.addEventListener('close', onClose, { once: true });
+    st.wsListeners.push({ ws, fn: onMsg, closeFn: onClose });
+    while (st.wsListeners.length > 32) {
+      const old = st.wsListeners.shift();
+      if (old) {
+        if (old.ws) {
+          st.wsAttached.delete(old.ws);
+          st.wsStartStreams.delete(old.ws);
+        }
+        try { old.ws?.removeEventListener?.('message', old.fn); } catch {}
+        try { old.ws?.removeEventListener?.('close', old.closeFn); } catch {}
+      }
+    }
+  };
+
   if (nextWsSend) {
     wrappedWsSend = function rpStudioAgentBridgeWsSend(data) {
-      if (st.retired || !st.enabled || typeof data !== 'string' || !data.includes(SVC) || !isConnectWs(this?.url)) {
-        return nextWsSend.apply(this, arguments);
+      const wsSelf = this;
+      const pending = st.wsQueues.get(wsSelf);
+      const trackStart = (frame) => {
+        const payload = frame?.payload && typeof frame.payload === 'object' ? frame.payload : null;
+        if (!payload) return;
+        const info = observeStart(payload);
+        const sid = frame.streamId || frame.id || frame.requestId;
+        if (sid && !info.cid) {
+          attachWs(wsSelf);
+          let m = st.wsStartStreams.get(wsSelf);
+          if (!m) { m = new Map(); st.wsStartStreams.set(wsSelf, m); }
+          m.set(sid, info.name);
+        }
+      };
+      const enqueueRaw = (rawPayload) => {
+        const cloned = cloneWsPayload(rawPayload);
+        const task = pending
+          .catch(() => {})
+          .then(() => {
+            if (wsSelf.readyState !== 1) return;
+            try { nextWsSend.call(wsSelf, cloned); } catch {}
+          });
+        st.wsQueues.set(wsSelf, task);
+        task.finally(() => { if (st.wsQueues.get(wsSelf) === task) st.wsQueues.delete(wsSelf); });
+        return undefined;
+      };
+
+      if (pending) {
+        if (!st.retired && st.enabled && typeof data === 'string' && data.includes(SVC) && isConnectWs(wsSelf?.url)) {
+          try {
+            const f = JSON.parse(data);
+            if (f?.type === 'start' && f.procedure === `${SVC}StartCascade`) {
+              trackStart(f);
+              return enqueueRaw(data);
+            }
+          } catch {}
+        } else {
+          return enqueueRaw(data);
+        }
+      }
+
+      if (st.retired || !st.enabled || typeof data !== 'string' || !data.includes(SVC) || !isConnectWs(wsSelf?.url)) {
+        return pending ? enqueueRaw(data) : nextWsSend.apply(this, arguments);
       }
       try {
         const frame = JSON.parse(data);
         if (!frame || frame.type !== 'start' || typeof frame.procedure !== 'string' || !frame.procedure.startsWith(SVC)) {
-          return nextWsSend.apply(this, arguments);
+          return pending ? enqueueRaw(data) : nextWsSend.apply(this, arguments);
         }
         const method = frame.procedure.slice(SVC.length);
         const payload = frame.payload && typeof frame.payload === 'object' ? frame.payload : null;
         if (method === 'StartCascade') {
-          if (payload) observeStart(payload);
-          return nextWsSend.apply(this, arguments);
+          trackStart(frame);
+          return pending ? enqueueRaw(data) : nextWsSend.apply(this, arguments);
         }
         if ((method !== 'GetSlashCommands' && method !== 'SendUserCascadeMessage') || !payload) {
-          return nextWsSend.apply(this, arguments);
+          return pending ? enqueueRaw(data) : nextWsSend.apply(this, arguments);
         }
         const cid = String(payload.cascadeId || '').trim();
         const selName = String(payload.selectedAgentScript?.name || '').trim();
         if (payload.selectedAgentScript) cacheItem(payload.selectedAgentScript);
 
-        const wsSelf = this;
         const origData = data;
         const sendNow = (text) => {
           if (wsSelf.readyState !== 1) return;
           try { nextWsSend.call(wsSelf, text); } catch {}
         };
         const need = needHydrate(selName ? '' : cid, false);
-        const queued = st.wsQueues.get(wsSelf);
-        if (!need.agents && !need.convs && !queued) {
+        if (!need.agents && !need.convs && !pending) {
           const patched = patchPayload(payload);
           if (!patched) return nextWsSend.apply(this, arguments);
           st.patchedRequests += 1;
@@ -434,7 +330,7 @@ export function installAgentBridgeInWindow(win, initialEnabled = true, options =
           st.lastAgent = patched.agentName;
           return nextWsSend.call(this, JSON.stringify({ ...frame, payload: patched.payload }));
         }
-        const prev = queued || Promise.resolve();
+        const prev = pending || Promise.resolve();
         const task = prev
           .catch(() => {})
           .then(async () => {
@@ -457,7 +353,7 @@ export function installAgentBridgeInWindow(win, initialEnabled = true, options =
         task.finally(() => { if (st.wsQueues.get(wsSelf) === task) st.wsQueues.delete(wsSelf); });
         return undefined;
       } catch {
-        return nextWsSend.apply(this, arguments);
+        return pending ? enqueueRaw(data) : nextWsSend.apply(this, arguments);
       }
     };
     wrappedWsSend.__rpStudioAgentBridgeWrapped = true;
@@ -506,21 +402,22 @@ export function installAgentBridgeInWindow(win, initialEnabled = true, options =
       if (st.retired) return false;
       st.retired = true;
       st.enabled = false;
+      for (const item of st.wsListeners) {
+        if (item.ws) {
+          st.wsAttached.delete(item.ws);
+          st.wsStartStreams.delete(item.ws);
+        }
+        try { item.ws?.removeEventListener?.('message', item.fn); } catch {}
+        try { item.ws?.removeEventListener?.('close', item.closeFn); } catch {}
+      }
+      st.wsListeners.length = 0;
       let restoredFetch = false;
-      if (w.fetch === wrappedFetch) {
-        w.fetch = nextFetch;
-        restoredFetch = true;
-      }
-      if (wrappedWsSend && WS?.prototype && WS.prototype.send === wrappedWsSend) {
-        WS.prototype.send = nextWsSend;
-      }
+      if (w.fetch === wrappedFetch) { w.fetch = nextFetch; restoredFetch = true; }
+      if (wrappedWsSend && WS?.prototype && WS.prototype.send === wrappedWsSend) WS.prototype.send = nextWsSend;
       return restoredFetch;
     },
   };
 
-  if (prevApi && typeof prevApi.destroy === 'function') {
-    try { prevApi.destroy(); } catch {}
-  }
   w.fetch = wrappedFetch;
   if (wrappedWsSend && WS?.prototype) WS.prototype.send = wrappedWsSend;
   w.__rpStudioAgentBridge = api;
@@ -529,7 +426,15 @@ export function installAgentBridgeInWindow(win, initialEnabled = true, options =
   return { status: 'installed', version: VERSION, stats: api.getStats() };
 }
 
+export function installAgentBridgeInWindow(
+  win,
+  initialEnabled = true,
+  options = null,
+  helpersFactory = agentBridgeClientHelpers
+) {
+  return installAgentBridgeInWindowCore(win, initialEnabled, options, helpersFactory);
+}
+
 export function buildClientAgentBridgeScript(enabled = true, options = null) {
-  const safeOpts = options && typeof options === 'object' ? options : null;
-  return `(${installAgentBridgeInWindow.toString()})(globalThis, ${Boolean(enabled)}, ${JSON.stringify(safeOpts)});`;
+  return buildClientAgentBridgeScriptWithFn(installAgentBridgeInWindowCore, enabled, options);
 }

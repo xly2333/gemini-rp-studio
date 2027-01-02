@@ -286,20 +286,16 @@ export function listStudioAgents(env = process.env, inventoryOverride = null) {
       const key = String(parsed.name || fallbackName).trim().toLowerCase();
       if (!key || RESERVED_AGENT_NAMES.has(key)) continue;
 
-      // 磁盘 frontmatter 托管标记为最终权威，陈旧索引绝不提升外部代理为托管
+      // 磁盘 frontmatter 托管标记及字段为最终权威，陈旧索引不复活已清空项且不提升外部代理为托管
       if (parsed.managed) {
         const indexed = index.agents[key];
         const merged = {
-          ...(indexed || {}),
           ...parsed,
           name: key,
-          rules: parsed.rules.length > 0 ? parsed.rules : indexed?.rules || [],
-          skills: parsed.skills.length > 0 ? parsed.skills : indexed?.skills || [],
-          hooks: parsed.hooks.length > 0 ? parsed.hooks : indexed?.hooks || [],
-          mcpServerIds:
-            Array.isArray(indexed?.mcpServerIds) && indexed.mcpServerIds.length > 0
-              ? indexed.mcpServerIds
-              : parsed.mcpServerIds,
+          rules: parsed.rules,
+          skills: parsed.skills,
+          hooks: parsed.hooks,
+          mcpServerIds: parsed.mcpServerIds,
           linkedProfile: VALID_LINKED_PROFILES.includes(indexed?.linkedProfile)
             ? indexed.linkedProfile
             : 'keep',
@@ -312,7 +308,7 @@ export function listStudioAgents(env = process.env, inventoryOverride = null) {
         if (!customMap.has(key) || fallbackName === key) {
           customMap.set(key, { ...merged, budget: estimateAgentContextBudget(merged, inventory) });
         }
-      } else if (parsed.mainAgent !== false) {
+      } else if (parsed.hasFrontmatter && AGENT_NAME_RE.test(key) && parsed.mainAgent !== false) {
         if (!externalMap.has(key) || fallbackName === key) {
           externalMap.set(key, {
             ...parsed,

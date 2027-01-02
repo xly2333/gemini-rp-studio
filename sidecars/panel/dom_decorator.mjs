@@ -8,10 +8,10 @@
  * 3. 函数闭包完全自包含（不引用外部模块常量），可安全序列化发往 CDP Runtime.evaluate。
  */
 
-export const DOM_DECORATOR_VERSION = 1;
+export const DOM_DECORATOR_VERSION = 2;
 
 export function installDomDecoratorInWindow(win, initialEnabled = true) {
-  const DECORATOR_VERSION = 1;
+  const DECORATOR_VERSION = 2;
   const doc = win && win.document;
   if (!doc || !doc.documentElement) {
     return { status: 'no_document' };
@@ -118,7 +118,7 @@ export function installDomDecoratorInWindow(win, initialEnabled = true) {
     if (!el || el.nodeType !== 1) return false;
     if (typeof el.querySelector === 'function') {
       try {
-        if (el.querySelector('code, pre, kbd, samp, textarea, input')) return true;
+        return Boolean(el.querySelector('code, pre, kbd, samp, textarea, input'));
       } catch {}
     }
     const kids = el.children || el.childNodes || [];
@@ -126,7 +126,7 @@ export function installDomDecoratorInWindow(win, initialEnabled = true) {
       const c = kids[i];
       if (!c || c.nodeType !== 1) continue;
       const kt = c.tagName ? c.tagName.toUpperCase() : '';
-      if (kt === 'CODE' || kt === 'PRE' || kt === 'KBD' || kt === 'SAMP') return true;
+      if (SKIP_TAGS.has(kt)) return true;
       if (hasProtectedCodeDescendant(c)) return true;
     }
     return false;

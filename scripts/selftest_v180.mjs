@@ -295,7 +295,7 @@ async function main() {
     });
 
     await check('4. cdp_default_swap 1.9.0-swap.1 全周期：换芯/省流/中途热换核/热挂 MCP/ORC/off/兼容单 profile', async () => {
-      assert.equal(DEFAULT_SWAP_VERSION, '1.9.2-swap.1');
+      assert.equal(DEFAULT_SWAP_VERSION, '1.9.8-swap.1');
       saveState({ defaultAgentSwapTarget: 'alpha-core' }, env);
       const bundle = buildSwapRuntimeBundle('alpha-core', env);
       const script = buildClientDefaultSwapScript(bundle);

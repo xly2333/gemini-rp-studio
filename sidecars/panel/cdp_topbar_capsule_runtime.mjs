@@ -70,7 +70,7 @@ export function capsuleRuntimeFactory(w, doc, deps) {
       mySeq = fetchSeq;
     }
     const ctrl = typeof w.AbortController === 'function' ? new w.AbortController() : null;
-    if (ctrl && !refreshRadar) activeAbort = ctrl;
+    if (ctrl) activeAbort = ctrl;
     try {
       const payload = refreshRadar
         ? { conversationId: wantCid, refreshRadar: true }

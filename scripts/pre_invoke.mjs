@@ -47,23 +47,20 @@ export function evaluatePreInvocation(input, env = process.env) {
   const prev = sessions[convId] || null;
   const isFreshConversation = !prev && isValidFreshInitialSteps(input.initialNumSteps);
 
-  const peekState = loadEffectiveState(convId, env, {
-    claimPendingNewConv: false,
-  });
   const inCodeRepo = isCodeWorkspace(input.workspacePaths);
-  const peekShielded = Boolean(peekState.codeRepoGuard) && inCodeRepo;
-
-  let rawState = peekState;
-  let claimedPending = false;
-  if (!peekShielded && isFreshConversation) {
-    const claimed = loadEffectiveStateWithMeta(convId, env, {
+  let rawState;
+  if (isFreshConversation) {
+    rawState = loadEffectiveStateWithMeta(convId, env, {
       claimPendingNewConv: true,
+      inCodeRepo,
+    }).state;
+  } else {
+    rawState = loadEffectiveState(convId, env, {
+      claimPendingNewConv: false,
     });
-    rawState = claimed.state;
-    claimedPending = Boolean(claimed.claimedPending);
   }
 
-  const shieldedByCodeRepo = peekShielded || (Boolean(rawState.codeRepoGuard) && inCodeRepo);
+  const shieldedByCodeRepo = Boolean(rawState.codeRepoGuard) && inCodeRepo;
   const state = shieldedByCodeRepo
     ? { ...rawState, profile: 'tech', spacerMode: 0 }
     : rawState;
@@ -80,7 +77,7 @@ export function evaluatePreInvocation(input, env = process.env) {
   const loreText = shieldedByCodeRepo
     ? ''
     : resolveActiveLoreText(convId, state, prev, env, {
-        claimPendingNewConv: claimedPending,
+        claimPendingNewConv: isFreshConversation && !shieldedByCodeRepo,
       });
 
   if (!prev && state.profile === 'tech' && state.spacerMode === 0) {

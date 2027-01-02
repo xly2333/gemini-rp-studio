@@ -15,6 +15,8 @@
         }
       } else if (k.startsWith('on') && typeof v === 'function') {
         node.addEventListener(k.slice(2).toLowerCase(), v);
+      } else if (k === 'value' && (tag === 'textarea' || tag === 'input' || tag === 'select')) {
+        node.value = String(v);
       } else if (v === true) {
         node.setAttribute(k, '');
         if (k in node) node[k] = true;

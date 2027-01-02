@@ -1,7 +1,7 @@
 /**
- * 浏览器端 CDP 官方默认主代理「原壳换芯 + 动态换核热挂载」双通道拦截器 (Default Agent Swap v1.8.0)。
+ * 浏览器端 CDP 官方默认主代理「原壳换芯 + 动态换核热挂载」双通道拦截器 (Default Agent Swap v1.9.8)。
  * 链式包装 WebSocket.prototype.send (/connect-websocket) 与 window.fetch；兼容旧单 profile 与 swapBundle。
- * 注意：installDefaultSwapInWindow 经 .toString() 注入浏览器，仅在直调时可选回退默认助手。
+ * 注意：installDefaultSwapInWindowCore 经 .toString() 注入浏览器，严禁引用模块外部词法变量。
  */
 
 import {
@@ -9,10 +9,10 @@ import {
   defaultSwapClientHelpers,
 } from './cdp_default_swap_builder.mjs';
 
-export const DEFAULT_SWAP_VERSION = '1.9.2-swap.1';
+export const DEFAULT_SWAP_VERSION = '1.9.8-swap.1';
 
 function installDefaultSwapInWindowCore(win, initialInput = null, helpersFactory = null) {
-  const V = '1.9.2-swap.1';
+  const V = '1.9.8-swap.1';
   const SVC = '/exa.language_server_pb.LanguageServerService/';
   const KEY = '__rpStudioDefaultSwappedConvs';
   const MAX = 200;
@@ -26,11 +26,18 @@ function installDefaultSwapInWindowCore(win, initialInput = null, helpersFactory
   if (typeof w.fetch !== 'function') return { skipped: 'no_fetch' };
   if (typeof helpersFactory !== 'function') return { skipped: 'missing_helpers' };
 
-  const { clone, normBundle, isConnectWs, getMethod, isJsonReq, readBody, rebuildReq } = helpersFactory(w, SVC);
+  const {
+    clone, normBundle, isConnectWs, getMethod, getWsMethod, isJsonReq, readBody, rebuildReq,
+    hasScript, isNonMainlineStart, ensureP, withPromptCust, applyMixin, applyOverlay,
+    loadSwappedStorage, saveSwappedStorage,
+  } = helpersFactory(w, SVC);
 
   const prevApi = w.__rpStudioDefaultSwap;
   if (prevApi && prevApi.version === V && !prevApi.retired && typeof prevApi.update === 'function') {
     return { status: 'updated', version: V, stats: prevApi.update(initialInput) };
+  }
+  if (prevApi && typeof prevApi.destroy === 'function') {
+    try { prevApi.destroy(); } catch {}
   }
 
   const st = {
@@ -39,6 +46,8 @@ function installDefaultSwapInWindowCore(win, initialInput = null, helpersFactory
     swappedConvs: new Set(),
     convBaseHash: new Map(),
     convLastPlanModel: new Map(),
+    convLastPlannerCtx: new Map(),
+    claimedPending: new Map(),
     customConvs: new Map(),
     lastPlanModel: DEF_M,
     swappedStarts: 0,
@@ -55,16 +64,17 @@ function installDefaultSwapInWindowCore(win, initialInput = null, helpersFactory
     wsListeners: [],
     warmedAt: 0,
   };
-  const persist = () => {
-    try { w.sessionStorage?.setItem(KEY, JSON.stringify(Array.from(st.swappedConvs).slice(-MAX))); } catch {}
-  };
-  try {
-    const arr = JSON.parse(w.sessionStorage?.getItem(KEY) || '[]');
-    if (Array.isArray(arr)) {
-      for (const id of arr.slice(-MAX)) if (String(id || '').trim()) st.swappedConvs.add(String(id).trim());
-    }
-  } catch {}
+  loadSwappedStorage(KEY, MAX, st.swappedConvs, st.convBaseHash);
 
+  const lruSet = (map, k, v) => {
+    map.delete(k);
+    map.set(k, v);
+    while (map.size > MAX) {
+      const old = map.keys().next().value;
+      if (old === undefined) break;
+      map.delete(old);
+    }
+  };
   const markSwap = (cid, hash = '') => {
     const id = String(cid || '').trim();
     if (!id) return;
@@ -77,103 +87,60 @@ function installDefaultSwapInWindowCore(win, initialInput = null, helpersFactory
       st.swappedConvs.delete(old);
       st.convBaseHash.delete(old);
     }
-    persist();
+    saveSwappedStorage(KEY, MAX, st.swappedConvs, st.convBaseHash);
   };
-
+  const isCustomSpec = (p) => Boolean(p && p.customAgentSpec && !p.customAgentSpec.builtinAgent);
   const resolveConv = (cid) => {
     if (cid && st.bundle.byConv && Object.prototype.hasOwnProperty.call(st.bundle.byConv, cid)) {
       const p = st.bundle.byConv[cid];
       if (p) return { ...p, isConvOverride: true };
     }
+    if (cid && st.claimedPending.has(cid)) {
+      const p = st.claimedPending.get(cid);
+      if (p) return { ...p, isConvOverride: true };
+    }
     return st.bundle.globalDefault ? { ...st.bundle.globalDefault, isConvOverride: false } : null;
-  };
-  const hasScript = (p) => Boolean(p && (p.agentScriptItem || p.agentScript || p.selectedAgentScript));
-  const MAINLINE_TYPES = new Set([
-    0,
-    '',
-    'CORTEX_TRAJECTORY_TYPE_UNSPECIFIED',
-    'CORTEX_TRAJECTORY_TYPE_USER_MAINLINE',
-    'CORTEX_TRAJECTORY_TYPE_CASCADE',
-    'CORTEX_TRAJECTORY_TYPE_INTERACTIVE_CASCADE',
-  ]);
-  const isNonMainlineStart = (p) => {
-    if (!p || typeof p !== 'object') return false;
-    if (
-      hasScript(p) ||
-      p.parentConversationId || p.parentId || p.parentTrajectoryId || p.sideQuestion ||
-      p.baseTrajectoryIdentifier ||
-      p.subagentDescriptor ||
-      p.agentPath ||
-      p.activeProfile
-    ) {
-      return true;
-    }
-    const tt = p.trajectoryType;
-    if (tt !== undefined && tt !== null && !MAINLINE_TYPES.has(tt)) return true;
-    return false;
-  };
-  const ensureP = (o) => {
-    if (!o.cascadeConfig || typeof o.cascadeConfig !== 'object') o.cascadeConfig = {};
-    if (!o.cascadeConfig.plannerConfig || typeof o.cascadeConfig.plannerConfig !== 'object') o.cascadeConfig.plannerConfig = {};
-    return o.cascadeConfig.plannerConfig;
-  };
-  const withPromptCust = (p, orc) => {
-    if (!orc) return clone(p || {});
-    const n = clone(p || {});
-    ensureP(n).promptSectionCustomizationConfig = clone(orc);
-    return n;
-  };
-  const applyMixin = (payload, mixin, pol, strip) => {
-    const n = clone(payload || {});
-    if (strip) delete n.customAgentSpec;
-    else if (n.customAgentSpec && typeof n.customAgentSpec === 'object' && 'customAgent' in n.customAgentSpec) {
-      delete n.customAgentSpec.customAgent;
-    }
-    const pc = ensureP(n);
-    if (mixin) pc.declarativeMixinConfig = clone(mixin);
-    if (pol.discoveryConfig) pc.customizationDiscoveryConfig = clone(pol.discoveryConfig);
-    if (pol.mcpToolConfig) {
-      pc.toolConfig = { ...(pc.toolConfig && typeof pc.toolConfig === 'object' ? pc.toolConfig : {}), mcp: clone(pol.mcpToolConfig) };
-    }
-    return n;
-  };
-  const applyOverlay = (payload, pol, strip) => {
-    const n = applyMixin(payload, null, pol, strip);
-    if (pol.hintText) {
-      const pc = ensureP(n);
-      const prevC = pc.promptSectionCustomizationConfig && typeof pc.promptSectionCustomizationConfig === 'object' ? pc.promptSectionCustomizationConfig : {};
-      const prevAdd = Array.isArray(prevC.addPromptSections) ? prevC.addPromptSections : [];
-      pc.promptSectionCustomizationConfig = {
-        ...prevC,
-        addPromptSections: [...prevAdd, { promptSection: { title: 'Available Mounts', content: pol.hintText } }],
-      };
-    }
-    return n;
   };
 
   const processReq = (method, payload) => {
     if (!payload || typeof payload !== 'object' || Array.isArray(payload) || st.retired) return { action: 'pass', payload };
     const cid = String(payload.cascadeId || '').trim();
     if (method === 'StartCascade') {
-      if (isNonMainlineStart(payload)) {
+      if (isNonMainlineStart(payload) || isCustomSpec(payload)) {
         if (cid) st.customConvs.set(cid, true);
         return { action: 'mark_custom', payload };
       }
-      const sp = st.bundle.pendingNewConv || st.bundle.globalDefault;
-      if (!sp || sp.mode === 'off' || !sp.customAgentSpec) return { action: 'pass', payload };
+      const pend = st.bundle.pendingNewConv || null;
+      const sp = pend || st.bundle.globalDefault;
+      if (!sp || sp.mode === 'off' || !sp.customAgentSpec) {
+        return pend ? { action: 'claim_pending', pendingProfile: pend, payload } : { action: 'pass', payload };
+      }
       if (!payload.customAgentSpec || payload.customAgentSpec.builtinAgent) {
         st.swappedStarts += 1;
-        return { action: 'swapped_start', startHash: sp.profileHash || '', payload: { ...payload, customAgentSpec: clone(sp.customAgentSpec) } };
+        return {
+          action: 'swapped_start',
+          startHash: sp.profileHash || '',
+          pendingProfile: pend,
+          payload: { ...payload, customAgentSpec: clone(sp.customAgentSpec) },
+        };
       }
-      return { action: 'pass', payload };
+      return pend ? { action: 'claim_pending', pendingProfile: pend, payload } : { action: 'pass', payload };
     }
     if (method === 'SendUserCascadeMessage') {
-      const pm = payload?.cascadeConfig?.plannerConfig?.planModel;
+      const pcIn = payload?.cascadeConfig?.plannerConfig;
+      const pm = pcIn?.planModel;
       if (typeof pm === 'string' && pm.trim()) {
         st.lastPlanModel = pm.trim();
-        if (cid) st.convLastPlanModel.set(cid, pm.trim());
+        if (cid) lruSet(st.convLastPlanModel, cid, pm.trim());
       }
-      if (hasScript(payload)) {
+      if (cid) {
+        lruSet(st.convLastPlannerCtx, cid, {
+          planModel: (typeof pm === 'string' && pm.trim()) || st.convLastPlanModel.get(cid) || st.lastPlanModel || DEF_M,
+          planExecuteConfig: pcIn?.planExecuteConfig ? clone(pcIn.planExecuteConfig) : null,
+          planExecute: Boolean(payload.customAgentSpec?.builtinAgent?.defaultAgent?.planExecute),
+        });
+      }
+      if (hasScript(payload) || isCustomSpec(payload)) {
         if (cid) st.customConvs.set(cid, true);
         return { action: 'mark_custom', payload };
       }
@@ -194,7 +161,7 @@ function installDefaultSwapInWindowCore(win, initialInput = null, helpersFactory
       }
       const isOrc = Boolean(
         payload.customAgentSpec?.builtinAgent?.defaultAgent?.planExecute ||
-          payload.cascadeConfig?.plannerConfig?.planExecuteConfig?.executionModel
+          pcIn?.planExecuteConfig?.executionModel
       );
       if (isOrc) {
         st.orcTurns += 1;
@@ -241,8 +208,17 @@ function installDefaultSwapInWindowCore(win, initialInput = null, helpersFactory
     if (method === 'StartCascade') {
       const cid = String(data.cascadeId || data.trajectoryId || data.conversationId || data.result?.cascadeId || '').trim();
       if (!cid) return false;
-      if (ctx.markCustom) st.customConvs.set(cid, true);
-      else if (ctx.markSwap) markSwap(cid, ctx.startHash || '');
+      if (ctx.markCustom) {
+        st.customConvs.set(cid, true);
+      } else {
+        if (ctx.pendingProfile) {
+          lruSet(st.claimedPending, cid, ctx.pendingProfile);
+          if (st.bundle.pendingNewConv && (st.bundle.pendingNewConv === ctx.pendingProfile || st.bundle.pendingNewConv.profileHash === ctx.pendingProfile.profileHash)) {
+            st.bundle.pendingNewConv = null;
+          }
+        }
+        if (ctx.markSwap) markSwap(cid, ctx.startHash || '');
+      }
       return true;
     }
     if (method === 'GetAllCascadeTrajectories' && data.trajectorySummaries && typeof data.trajectorySummaries === 'object') {
@@ -256,7 +232,7 @@ function installDefaultSwapInWindowCore(win, initialInput = null, helpersFactory
     }
     return false;
   };
-  const isMut = (a) => a !== 'pass' && a !== 'mark_custom';
+  const isMut = (a) => a !== 'pass' && a !== 'mark_custom' && a !== 'claim_pending';
 
   const nextFetch = w.fetch;
   const wrappedFetch = async function rpStudioDefaultSwapFetch(input, init) {
@@ -278,10 +254,17 @@ function installDefaultSwapInWindowCore(win, initialInput = null, helpersFactory
       } catch { nIn = input; nInit = init; }
     }
     const res = await nextFetch.call(this, nIn, nInit);
-    if ((method === 'StartCascade' || method === 'GetAllCascadeTrajectories') && res?.ok && typeof res.clone === 'function') {
+    if (method === 'StartCascade' && res?.ok && typeof res.clone === 'function') {
       try {
-        res.clone().json().then((d) => processRes(method, d, { markSwap: dec.action === 'swapped_start', markCustom: dec.action === 'mark_custom', startHash: dec.startHash })).catch(() => {});
+        await res.clone().json().then((d) => processRes(method, d, {
+          markSwap: dec.action === 'swapped_start',
+          markCustom: dec.action === 'mark_custom',
+          startHash: dec.startHash,
+          pendingProfile: dec.pendingProfile || null,
+        })).catch(() => {});
       } catch {}
+    } else if (method === 'GetAllCascadeTrajectories' && res?.ok && typeof res.clone === 'function') {
+      try { res.clone().json().then((d) => processRes(method, d)).catch(() => {}); } catch {}
     }
     return res;
   };
@@ -304,8 +287,12 @@ function installDefaultSwapInWindowCore(win, initialInput = null, helpersFactory
         const sMap = st.wsStartStreams.get(ws);
         if (sMap?.has(sid)) {
           const info = sMap.get(sid);
-          const mode = typeof info === 'string' ? info : info.mode;
-          if (body && processRes('StartCascade', body, { markSwap: mode === 'swap', markCustom: mode === 'custom', startHash: typeof info === 'object' ? info.startHash : '' })) sMap.delete(sid);
+          if (body && processRes('StartCascade', body, {
+            markSwap: info.mode === 'swap',
+            markCustom: info.mode === 'custom',
+            startHash: info.startHash || '',
+            pendingProfile: info.pendingProfile || null,
+          })) sMap.delete(sid);
           if (end) sMap.delete(sid);
         }
         const tSet = st.wsTrajStreams.get(ws);
@@ -316,6 +303,7 @@ function installDefaultSwapInWindowCore(win, initialInput = null, helpersFactory
       } catch {}
     };
     const onClose = () => {
+      st.wsAttached.delete(ws);
       st.wsStartStreams.delete(ws);
       st.wsTrajStreams.delete(ws);
       for (let i = st.wsListeners.length - 1; i >= 0; i -= 1) {
@@ -331,19 +319,15 @@ function installDefaultSwapInWindowCore(win, initialInput = null, helpersFactory
     while (st.wsListeners.length > 32) {
       const old = st.wsListeners.shift();
       if (old) {
+        if (old.ws) {
+          st.wsAttached.delete(old.ws);
+          st.wsStartStreams.delete(old.ws);
+          st.wsTrajStreams.delete(old.ws);
+        }
         try { old.ws?.removeEventListener?.('message', old.fn); } catch {}
         try { old.ws?.removeEventListener?.('close', old.closeFn); } catch {}
       }
     }
-  };
-  const getWsMethod = (msg) => {
-    if (!msg || typeof msg !== 'object') return '';
-    if (typeof msg.procedure === 'string') {
-      return (!msg.type || msg.type === 'start') && msg.procedure.startsWith(SVC) ? msg.procedure.slice(SVC.length).split('/')[0] || '' : '';
-    }
-    const r = String(msg.method || msg.serviceMethod || '');
-    const c = r && !r.startsWith('/') ? `/${r}` : r;
-    return c.startsWith(SVC) ? c.slice(SVC.length).split('/')[0] || '' : '';
   };
   if (nextWsSend) {
     wrappedWsSend = function rpStudioDefaultSwapWsSend(data) {
@@ -356,10 +340,14 @@ function installDefaultSwapInWindowCore(win, initialInput = null, helpersFactory
         const sid = msg?.streamId || msg?.id || msg?.requestId;
         if (method && payload && typeof payload === 'object' && !Array.isArray(payload)) {
           const dec = processReq(method, payload);
-          if (method === 'StartCascade' && sid && (dec.action === 'swapped_start' || dec.action === 'mark_custom')) {
+          if (method === 'StartCascade' && sid && (dec.action === 'swapped_start' || dec.action === 'mark_custom' || dec.action === 'claim_pending')) {
             let m = st.wsStartStreams.get(this);
             if (!m) { m = new Map(); st.wsStartStreams.set(this, m); }
-            m.set(sid, { mode: dec.action === 'swapped_start' ? 'swap' : 'custom', startHash: dec.startHash || '' });
+            m.set(sid, {
+              mode: dec.action === 'swapped_start' ? 'swap' : dec.action === 'mark_custom' ? 'custom' : 'claim',
+              startHash: dec.startHash || '',
+              pendingProfile: dec.pendingProfile || null,
+            });
           }
           if (method === 'GetAllCascadeTrajectories' && sid) {
             let s = st.wsTrajStreams.get(this);
@@ -431,12 +419,28 @@ function installDefaultSwapInWindowCore(win, initialInput = null, helpersFactory
     get enabled() { return getStats().enabled; },
     get retired() { return st.retired; },
     getLastPlanModel(cid = '') { return (cid && st.convLastPlanModel.get(cid)) || st.lastPlanModel || DEF_M; },
-    update(nextInput) { st.bundle = normBundle(nextInput); if (getStats().enabled) warmCustom(); return getStats(); },
+    getLastPlannerContext(cid = '') {
+      const hit = cid ? st.convLastPlannerCtx.get(cid) : null;
+      return hit ? clone(hit) : { planModel: (cid && st.convLastPlanModel.get(cid)) || st.lastPlanModel || DEF_M, planExecuteConfig: null, planExecute: false };
+    },
+    update(nextInput) {
+      st.bundle = normBundle(nextInput);
+      for (const cid of Object.keys(st.bundle.byConv || {})) {
+        st.claimedPending.delete(cid);
+      }
+      if (getStats().enabled) warmCustom();
+      return getStats();
+    },
     getStats,
     destroy() {
       if (st.retired) return false;
       st.retired = true;
       for (const item of st.wsListeners) {
+        if (item.ws) {
+          st.wsAttached.delete(item.ws);
+          st.wsStartStreams.delete(item.ws);
+          st.wsTrajStreams.delete(item.ws);
+        }
         try { item.ws?.removeEventListener?.('message', item.fn); } catch {}
         try { item.ws?.removeEventListener?.('close', item.closeFn); } catch {}
       }
@@ -447,7 +451,6 @@ function installDefaultSwapInWindowCore(win, initialInput = null, helpersFactory
       return ok;
     },
   };
-  if (prevApi && typeof prevApi.destroy === 'function') try { prevApi.destroy(); } catch {}
   w.fetch = wrappedFetch;
   if (wrappedWsSend && WS?.prototype) WS.prototype.send = wrappedWsSend;
   w.__rpStudioDefaultSwap = api;

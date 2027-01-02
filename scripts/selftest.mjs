@@ -158,7 +158,7 @@ function main() {
     assert.ok(html.includes('data-tab="agents"'));
     assert.ok(appJs.includes('X-Sidecar-Token') && appJs.includes('X-RP-Conv-Id'));
     assert.equal(mainMjs.includes('execFileSync'), false);
-    assert.ok(cleaner.includes("url.startsWith('plugin://')"));
+    assert.ok(cleaner.includes("proto !== 'vscode-webview:'") && cleaner.includes("host !== '127.0.0.1'"));
     assert.ok(css.includes('@container card (min-width: 480px)'));
     assert.ok(css.includes('@container shell (min-width: 680px)'));
     assert.ok(css.includes('@container shell (min-width: 1060px)'));
@@ -403,6 +403,9 @@ function main() {
     'selftest_v180.mjs',
     'selftest_v182.mjs',
     'selftest_v190.mjs',
+    'selftest_v198_backend.mjs',
+    'selftest_v198_core.mjs',
+    'selftest_v198_ui.mjs',
   ]) {
     const subRes = spawnSync(process.execPath, [path.join(PLUGIN_ROOT, 'scripts', subScript)], {
       stdio: 'inherit',

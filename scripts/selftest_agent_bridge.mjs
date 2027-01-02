@@ -70,8 +70,10 @@ async function main() {
   console.log('=== RP Studio CDP Agent Bridge 自检 ===');
 
   await check('1. 闭包自包含序列化、self_panel 豁免与同版本幂等更新（不重复套壳）', async () => {
-    const fn = new Function(`return (${installAgentBridgeInWindow.toString()})`)();
-    assert.equal(typeof fn, 'function');
+    const script = buildClientAgentBridgeScript(true, { invalidateCache: true });
+    assert.ok(script.includes(AGENT_BRIDGE_VERSION));
+    const evalScript = (w, en = true, opts = null) =>
+      new Function('globalThis', `return (${buildClientAgentBridgeScript(en, opts).replace(/;\s*$/, '')});`)(w);
 
     const panelWin = {
       document: {
@@ -80,20 +82,17 @@ async function main() {
       },
       fetch: async () => new Response('{}'),
     };
-    assert.deepEqual(fn(panelWin, true), { skipped: 'self_panel' });
-
-    const script = buildClientAgentBridgeScript(true, { invalidateCache: true });
-    assert.ok(script.includes(AGENT_BRIDGE_VERSION));
+    assert.deepEqual(evalScript(panelWin, true), { skipped: 'self_panel' });
 
     const win = {
       document: { title: 'Antigravity', documentElement: { dataset: {} } },
       location: { origin: 'http://127.0.0.1:4000' },
       fetch: async () => new Response('{}'),
     };
-    const r1 = fn(win, true);
+    const r1 = evalScript(win, true);
     assert.equal(r1.status, 'installed');
     const wrappedRef = win.fetch;
-    const r2 = fn(win, true);
+    const r2 = evalScript(win, true);
     assert.equal(r2.status, 'updated');
     assert.equal(win.fetch, wrappedRef, '同版本重调严禁重复包装 window.fetch');
   });

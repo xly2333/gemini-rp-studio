@@ -1,7 +1,5 @@
-import { existsSync, readFileSync } from 'node:fs';
-import { homedir } from 'node:os';
-import path from 'node:path';
 import { sanitizeDelimiter } from '../../scripts/core_state.mjs';
+import { getDevToolsPortFileCandidates, readActivePortInfo } from './cdp_port_info.mjs';
 import { DOM_CLEANER_VERSION, installDomCleanerInWindow } from './dom_cleaner.mjs';
 import {
   AGENT_BRIDGE_VERSION,
@@ -35,11 +33,13 @@ export {
   buildClientDecoratorScript,
   buildClientDefaultSwapScript,
   buildClientTopbarCapsuleScript,
+  getDevToolsPortFileCandidates,
   installAgentBridgeInWindow,
   installDefaultSwapInWindow,
   installDomCleanerInWindow,
   installDomDecoratorInWindow,
   installTopbarCapsuleInWindow,
+  readActivePortInfo,
 };
 
 export function buildClientCleanerScript(
@@ -54,56 +54,6 @@ export function buildClientCleanerScript(
         .filter((d) => Boolean(d) && d !== safeDelim)
     : [];
   return `(${installDomCleanerInWindow.toString()})(globalThis, ${JSON.stringify(safeDelim)}, ${Boolean(enabled)}, ${JSON.stringify(safeExtras)});`;
-}
-
-export function getDevToolsPortFileCandidates(env = process.env) {
-  if (env.ANTIGRAVITY_DEVTOOLS_PORT_FILE) {
-    return [path.resolve(env.ANTIGRAVITY_DEVTOOLS_PORT_FILE)];
-  }
-  const home = homedir();
-  if (process.platform === 'win32') {
-    const appData = env.APPDATA || path.join(home, 'AppData', 'Roaming');
-    return [
-      path.join(appData, 'Antigravity', 'DevToolsActivePort'),
-      path.join(appData, 'Antigravity IDE', 'DevToolsActivePort'),
-    ];
-  }
-  if (process.platform === 'darwin') {
-    return [
-      path.join(home, 'Library', 'Application Support', 'Antigravity', 'DevToolsActivePort'),
-    ];
-  }
-  const xdg = env.XDG_CONFIG_HOME || path.join(home, '.config');
-  return [
-    path.join(xdg, 'Antigravity', 'DevToolsActivePort'),
-    path.join(xdg, 'antigravity', 'DevToolsActivePort'),
-  ];
-}
-
-export function readActivePortInfo(env = process.env) {
-  for (const filePath of getDevToolsPortFileCandidates(env)) {
-    try {
-      if (!existsSync(filePath)) continue;
-      const lines = readFileSync(filePath, 'utf8').split(/\r?\n/);
-      const port = Number((lines[0] || '').trim());
-      if (Number.isInteger(port) && port > 0 && port <= 65535) {
-        return {
-          found: true,
-          port,
-          wsPath: (lines[1] || '').trim(),
-          portFile: filePath,
-        };
-      }
-    } catch {
-      // 继续尝试下一个候选文件
-    }
-  }
-  return {
-    found: false,
-    port: null,
-    wsPath: '',
-    portFile: getDevToolsPortFileCandidates(env)[0] || '',
-  };
 }
 
 export async function fetchJsonWithTimeout(url, timeoutMs = 800) {
@@ -204,19 +154,25 @@ export function evaluateOverCdpWebSocket(
   });
 }
 
-function isEligibleChatTarget(target) {
+export function isEligibleChatTarget(target) {
   if (!target || typeof target !== 'object') return false;
   if (!['page', 'webview', 'iframe'].includes(target.type)) return false;
   if (!target.webSocketDebuggerUrl) return false;
-  const url = String(target.url || '').trim().toLowerCase();
-  if (
-    !url ||
-    url === 'about:blank' ||
-    url.startsWith('data:') ||
-    url.startsWith('plugin://') ||
-    url.startsWith('devtools://') ||
-    url.startsWith('chrome-devtools://')
-  ) {
+  const rawUrl = String(target.url || '').trim();
+  if (!rawUrl) return false;
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch {
+    return false;
+  }
+  const proto = String(parsed.protocol || '').toLowerCase();
+  if (proto === 'http:' || proto === 'https:') {
+    const host = String(parsed.hostname || '').toLowerCase();
+    if (host !== '127.0.0.1' && host !== 'localhost' && host !== '::1' && host !== '[::1]') {
+      return false;
+    }
+  } else if (proto !== 'vscode-webview:' && proto !== 'vscode-file:' && proto !== 'file:') {
     return false;
   }
   const title = String(target.title || '').trim();

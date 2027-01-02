@@ -37,9 +37,10 @@ function isAllowedLoopbackOrigin(origin, expectedPort) {
   if (!origin) return true;
   const low = String(origin).trim().toLowerCase();
   if (low === 'null') return false;
-  const m = low.match(/^https?:\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::(\d+))?$/);
+  const m = low.match(/^(https?):\/\/(?:127\.0\.0\.1|localhost|\[::1\])(?::(\d+))?$/);
   if (!m) return false;
-  if (expectedPort && m[1] && Number(m[1]) !== Number(expectedPort)) return false;
+  const originPort = m[2] ? Number(m[2]) : m[1] === 'https' ? 443 : 80;
+  if (expectedPort && originPort !== Number(expectedPort)) return false;
   return true;
 }
 
@@ -79,19 +80,30 @@ function readRequestBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let total = 0;
+    let settled = false;
     req.on('data', (chunk) => {
+      if (settled) return;
       total += chunk.length;
       if (total > MAX_BODY_CHARS) {
+        settled = true;
         const err = new Error(`请求载荷超过安全上限 (${MAX_BODY_CHARS} bytes)`);
         err.status = 413;
+        try { req.pause(); } catch {}
         reject(err);
-        req.destroy();
         return;
       }
       chunks.push(chunk);
     });
-    req.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
-    req.on('error', reject);
+    req.on('end', () => {
+      if (settled) return;
+      settled = true;
+      resolve(Buffer.concat(chunks).toString('utf8'));
+    });
+    req.on('error', (err) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    });
   });
 }
 
@@ -231,8 +243,14 @@ export function createFloatingBridge({ pages = new Map(), apis = new Map() } = {
         inputData = await readRequestBody(req);
       } catch (err) {
         const st = err?.status === 413 ? 413 : 400;
-        res.writeHead(st, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
-        res.end(JSON.stringify({ ok: false, error: err?.message || 'Bad request' }));
+        res.writeHead(st, {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Cache-Control': 'no-store',
+          Connection: 'close',
+        });
+        res.end(JSON.stringify({ ok: false, error: err?.message || 'Bad request' }), () => {
+          try { req.destroy(); } catch {}
+        });
         return;
       }
       req.__rpFloatingBridgeAuthed = true;
@@ -247,14 +265,18 @@ export function createFloatingBridge({ pages = new Map(), apis = new Map() } = {
       res.end(JSON.stringify({ ok: false, error: 'Forbidden origin' }));
       return;
     }
-    if (String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'cross-site') {
+    const isStaticPageGet = method === 'GET' && pages.has(pathname);
+    const isCrossSite = String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'cross-site';
+    const isIframePageNav =
+      isStaticPageGet && String(req.headers['sec-fetch-dest'] || '').toLowerCase() === 'iframe';
+    if (isCrossSite && !isIframePageNav) {
       res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ ok: false, error: 'Forbidden cross-site request' }));
       return;
     }
 
     if (pathname === '/preload.js' && method === 'GET') {
-      const provided = extractToken(req, parsedUrl);
+      const provided = extractToken(req, parsedUrl, true);
       if (!safeEqualToken(token, provided)) {
         res.writeHead(401, { 'Content-Type': 'text/plain; charset=utf-8' });
         res.end('Unauthorized');
@@ -269,8 +291,7 @@ export function createFloatingBridge({ pages = new Map(), apis = new Map() } = {
       return;
     }
 
-    const isStaticPageGet = method === 'GET' && pages.has(pathname);
-    const provided = extractToken(req, parsedUrl, isStaticPageGet);
+    const provided = extractToken(req, parsedUrl, isStaticPageGet && !isCrossSite);
     if (!safeEqualToken(token, provided)) {
       res.writeHead(401, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify({ ok: false, error: 'Unauthorized' }));
@@ -298,8 +319,13 @@ export function createFloatingBridge({ pages = new Map(), apis = new Map() } = {
           inputData = await readRequestBody(req);
         } catch (err) {
           const st = err?.status === 413 ? 413 : 400;
-          res.writeHead(st, { 'Content-Type': 'application/json; charset=utf-8' });
-          res.end(JSON.stringify({ ok: false, error: err?.message || 'Bad request' }));
+          res.writeHead(st, {
+            'Content-Type': 'application/json; charset=utf-8',
+            Connection: 'close',
+          });
+          res.end(JSON.stringify({ ok: false, error: err?.message || 'Bad request' }), () => {
+            try { req.destroy(); } catch {}
+          });
           return;
         }
       }
