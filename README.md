@@ -1,12 +1,12 @@
 # Gemini RP Studio (`gemini-rp-studio`)
 
 [![Antigravity Plugin](https://img.shields.io/badge/Antigravity-Native%20Plugin-4f46e5.svg)](#)
-[![Version](https://img.shields.io/badge/Version-v1.6.1-0ea5e9.svg)](#)
+[![Version](https://img.shields.io/badge/Version-v1.9.6-0ea5e9.svg)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-> **中文** · Google Antigravity 原生创作隔离、**主代理与初始上下文工坊**及双层风控雷达套件（`v1.6.1`）：零全局规则纯净扮演主代理（`rp-pure` 首轮仅 **`~450 Tokens`**）、可视化定制 `~/.gemini/config/agents/*.md` 与跨禁用态单挂 MCP、三态工作流单会话隔离（`tech` / `rp_lite` / `rp_full`）、`Carbon/Neon` 模型自适应双文风、0–3 档中文防断尾插桩、16 位 SHA-256 差量 `PreInvocation` 钩子、免改 `app.asar` 本地 CDP 实时 `@@` 隐身 v3 + 卡片美化 v1、真机契约对齐的双层 `Injection Radar` 风控雷达，以及零常驻上下文占用的纯侧边栏操控（不注入多余斜杠技能，保留 `ctl.mjs` 终端备用；经全仓深度安全与真机轨迹复检清零加固，`38/38` 自检全绿）。
+> **中文** · Google Antigravity 原生创作隔离、**默认主代理原壳换芯与热挂载**、**主代理与初始上下文工坊**及双层风控雷达套件（`v1.9.6`）：零全局规则纯净扮演主代理（`rp-pure` 首轮仅 **`~450t`**）、官方默认主代理双分支换芯与单对话中途热换核/MCP&技能热挂载、无框 28px 顶栏状态条与按钮下方居中悬浮窗、三态工作流单会话隔离、`Carbon/Neon` 双文风、0–3 档中文插桩、`PreInvocation` 差量钩子、CDP 隐身 v3 + 卡片美化 v1 及双层 `Injection Radar`（**`64/64`** 自检全绿）。
 >
-> **English** · A native Antigravity workflow isolation, **Primary Agent & Context Studio**, and Dual-Layer Radar suite (`v1.6.1`) featuring zero-global-rule primary agents (`rp-pure` at **~450 tokens**), hardened `~/.gemini/config/agents/*.md` builder with path-allowlist security, per-agent MCP/tools/rules/skills toggles and Windows `~/` reversible context attachment, tri-state session-isolated profiles, `Carbon/Neon` dual prose, 4-level CJK spacer, delta `PreInvocation` hook, CDP cleaner v3 + card decorator v1, live-host-calibrated Dual-Layer `Injection Radar`, and zero-overhead Sidecar panel control (`38/38` self-tests green).
+> **English** · Native Antigravity workflow isolation, **default-agent kernel swap & hot-mount**, **Primary Agent & Context Studio**, borderless topbar status bar with centered floating popover, and Dual-Layer `Injection Radar` (`v1.9.6`, **64/64** self-tests green). Features `rp-pure` (~450t), dual-branch swap (single-model + folded Orchestrator), runtime MCP/skills hot-mounting, tri-state session isolation, `Carbon/Neon` dual prose, 4-level CJK spacer, delta `PreInvocation` hook, and CDP cleaner v3.
 
 ---
 
@@ -16,7 +16,7 @@
 - **内置纯净主代理**：
   - **`rp-pure`**：零全局 `AGENTS.md`、零 MCP、零工具 Schema、剔除默认编程系统块，首轮仅 **`~450 Tokens`**。
   - **`rp-worldbook`**：隔离全局开发规则与 MCP，仅保留 `read_file` / `write_file` / `edit_file`，适合读写本地世界书与存档。
-- **动态顶栏一键无刷新切换**：右侧面板顶部点 **`🤖 rp-pure`**、**`📖 worldbook`** 或任意自定义主代理按钮（或用 `ctl.mjs agent <名称>`），通过 CDP `pushState` 零白屏切至新对话并点亮 `🤖 <名称>` 胶囊；点 **`↩ 默认主代理`** 即刻恢复标准开发主智能体。
+- **首屏内核换芯与工坊启动入口**：在首屏「内核换芯与热挂载」卡片配置全局默认芯或单对话热换（已下线旧顶栏一键 `🤖 rp-pure` 启动栏）；第 4 标签页「主代理工坊」仍保留无刷新切代理与恢复默认主代理入口（终端备用 `ctl.mjs agent <名称>`）。
 - **初始上下文全景与可视化主代理工坊**：
   - 全量脱敏盘点本机影响首轮上下文的 7 大类组件（宿主底座、默认系统块、18 个内置工具、MCP、Rules、Skills、Hooks），附实时 Token 预算条。
   - 可视化新建 / 克隆 / 编辑 / 删除 `~/.gemini/config/agents/<名称>.md`，自由勾选工具、Rules、Skills、Hooks，并支持**跨全局禁用态单挂 MCP**（`env`/`headers` 凭据仅在后端 `0o600` 本地落盘，前端全程脱敏）。
@@ -56,15 +56,20 @@
 
 ### 8. 双层隐式注入与风控雷达（`Injection Radar`）
 - **第一层（宿主本地日志捕获）**：`StringDecoder` 多字节安全尾扫 `language_server.log`，按当前步时间窗捕获 `sir_flash_lite`、`severe_internal_risks_agy`（Sonar）与 `agy_tool_safety` 事件，杜绝多窗口串台。
-- **第二层（账单步进差分 + 多模态/跨轮工具/切模型豁免 + 自动对冲）**：同源对比相邻轮次真实云端输入账单 $\Delta P$ 与净新增量（精确扣除 `prev.outputTokens` 含思考结转、按会话记忆真实 `systemPromptChars`/`toolsCount` 规避宿主历史裁剪、跨轮覆盖 `prev.stepIndices` 工具步并自动豁免跨模型切换与图片多模态 `media_exempt`；支持可选免费 AI Studio Key `:countTokens` 精确校准，密钥 `0o600` 隔离），展示近 10 轮残差历史条，识别 `+0`、`+55`、`+419 / +701`、流式断尾与思考配额假截断，并在非 `Tech` 模式下按单会话单步去重自动对冲。
+- **第二层（账单步进差分 + 多模态/跨轮工具/切模型豁免 + 自动对冲）**：同源对比相邻轮次真实云端输入账单 $\Delta P$ 与净新增量（精确扣除 `prev.outputTokens` 含思考结转、按会话记忆真实 `systemPromptChars`/`toolsCount` 规避宿主历史裁剪、跨轮覆盖 `prev.stepIndices` 工具步并自动豁免跨模型切换、后台系统通知、`sysChars` 跳变与图片多模态 `media_exempt`；支持可选免费 AI Studio Key `:countTokens` 精确校准，密钥 `0o600` 隔离），展示近 10 轮残差历史条并在非 `Tech` 模式下按单会话单步去重自动对冲。
+
+### 9. 默认核原壳换芯、中途热挂载与顶栏快捷悬浮窗（`v1.7`–`v1.9.6`）
+- **通用双分支换芯**：面板任选全局默认芯（如 `233`），新官方对话自动注入精简 `customAgent` 底座并保留 `/compact` 与 4 内置子代理；切折叠 `Orchestrator` 时仅补回 `enter_plan_mode`/`exit_plan_mode` 与 `plan_execute_protocol`（12 工具双阶段，零多余 7 工具）。
+- **单对话中途热换核与热挂载**：支持为当前会话独立换核并实时挂载/卸载 MCP 与技能（`session_mounts.json` 零凭据），同时提供 `ctl.mjs mount` AI 自挂载与可选自动续跑队列。
+- **无框顶栏状态条与居中悬浮窗**：桌面顶栏注入 28px 无框分段状态条（`1.9.5-capsule.1`），悬停显示速览卡、点击在按钮正下方居中展开 `460px` 悬浮窗（避让侧栏夹紧，服务端注入 `data-floating="1"` 消灭双标题，遵循 `docs/DESIGN.md`）。
 
 ---
 
-## 目录结构（`73` 仓文件 / 全部 `< 20 KB`）
+## 目录结构（`96` 仓文件 / 全部 `< 20 KB`）
 
 ```text
 gemini-rp-studio/
-├── plugin.json                              # 插件清单 (v1.6.1)
+├── plugin.json                              # 插件清单 (v1.9.6)
 ├── hooks.json                               # 根目录 PreInvocation 钩子配置
 ├── HANDOFF.md                               # 版本交接、踩坑台账与运维手册
 ├── docs/
@@ -93,8 +98,8 @@ gemini-rp-studio/
 │   ├── agent_context_attach.mjs             # Windows ~/ 路径、CommonMark H1 降级、防冲突托管块与安全 yamlScalar
 │   ├── agent_markdown.mjs                   # agents/*.md YAML 渲染/去 BOM 解析与 frontmatter 托管标记校验
 │   ├── agent_factory.mjs                    # 路径白名单校验、~/.gemini/config/agents/*.md 工厂与 CRUD
-│   ├── selftest*.mjs                        # 零依赖 38/38 全量正反向自检套件（6 文件）
-│   ├── sync_host.mjs                        # 工作区 -> 宿主目录 71 文件差异原子同步（末写 plugin.json 防重载竞态）
+│   ├── selftest*.mjs                        # 零依赖 64/64 全量正反向自检套件
+│   ├── sync_host.mjs                        # 工作区 -> 宿主目录 95 文件差异原子同步（末写 plugin.json 防重载竞态）
 │   ├── enable_cdp_shortcut.ps1              # Windows UTF-8 快捷方式开启/撤销调试端口脚本
 │   └── patch_asar_fallback.mjs              # Node 24 兼容锁定版 @electron/asar 可选离线补丁脚本
 └── sidecars/panel/                          # 右侧原生 Sidecar 工作台、CDP 守护与双层雷达
@@ -133,7 +138,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemin
 3. **OOC 与报错回滚**：发送 `(OOC: ...)` 随时暂停剧情和导演讨论走向；若雷达报警或触发外审断尾，**先删除报错楼层**再调整档位重试。
 4. **定制专属开发/研究主代理**：切到面板第 4 标签页 **「主代理工坊」**，按需裁剪默认系统块、工具、MCP、规则与技能，一键生成并顶栏直达。
 5. **一键回切开发**：点 **`↩ 默认主代理`** 立即恢复带全局规则与完整工具链的标准开发主智能体（`Tech` 0 注入）。
-6. **手机端 Remote Control / 官方 App 跨端续聊**：手机浏览器与官方原生 Antigravity App 均不渲染桌面 Sidecar 面板，新建对话默认走官方主代理；如需手机端使用自定义主代理（如 `233` 或 `rp-pure`），先在电脑端点击顶部胶囊发一句开场白绑定会话，再从手机端续聊即可全程保持该主代理配置。
+6. **手机端 Remote Control / 官方 App 跨端续聊**：手机端通过 WebRTC 直连绕过桌面 CDP 且新建对话不走换芯；电脑建好默认换芯对话后，手机端**直接续聊原对话**即可永久保留精简底座（请勿在手机端「复制对话」，`ForkConversation` 不复制换芯配置）。
 
 ---
 
@@ -153,12 +158,13 @@ node ./scripts/ctl.mjs reanchor
 node ./scripts/ctl.mjs lore <show|clear|mode <reanchor|always|off>|设定文本>
 node ./scripts/ctl.mjs inventory [--json]
 node ./scripts/ctl.mjs agent <rp-pure|rp-worldbook|main|自定义主代理名>
+node ./scripts/ctl.mjs mount <status|kernel|add|remove|clear>
 node ./scripts/ctl.mjs clone
 node ./scripts/ctl.mjs reset [--all]
 node ./scripts/ctl.mjs export [preset.json]
 node ./scripts/ctl.mjs import <preset.json>
 
-# 零依赖 38/38 全量防回归自检（隔离临时目录，绝不触碰正式数据）
+# 零依赖 64/64 全量防回归自检（隔离临时目录，绝不触碰正式数据）
 node ./scripts/selftest.mjs
 
 # 工作区同步至本机宿主插件目录并校验 SHA-256 一致性
@@ -176,12 +182,13 @@ agy plugin validate --strict .
 > 注意：原生插件根目录**严禁**放 `AGENTS.md` / `GEMINI.md` / `rules/`，工程红线统一置于 `docs/ENGINEERING_RULES.md`。
 
 1. [`HANDOFF.md`](HANDOFF.md) — 零上下文接手 5 条铁律、`<20 KB` 文件水位、全模块职责总表与验收闭环命令。
-2. [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) — 开发红线、三目录隔离拓扑与 `38/38` 防回归门禁清单。
-3. [`docs/CROSS_SURFACE_AND_OPS_HANDOFF.md`](docs/CROSS_SURFACE_AND_OPS_HANDOFF.md) — 桌面/手机浏览器/官方 App 跨端实测边界、托管代理 `233` 基线、底层三道防线取舍与派活运维手册。
-4. [`docs/AGENT_STUDIO_GUIDE.md`](docs/AGENT_STUDIO_GUIDE.md) — 主代理与初始上下文工坊架构、脱敏边界与 Windows `~/` 可逆装配机制。
-5. [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) — Antigravity `v2.43.1` 宿主底层契约与 CDP 探活规范。
-6. [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md) — 6 大生命周期钩子全表与双层风控雷达数学模型。
-7. [`docs/RESEARCH_GEMINI4_AND_COMMUNITY.md`](docs/RESEARCH_GEMINI4_AND_COMMUNITY.md) & [`docs/decisions-injection-radar.md`](docs/decisions-injection-radar.md) — Gemini 4 三道防线调研与 `/grill` 架构决策记录（含 `v1.6.1` D7 真机校准修订）。
+2. [`docs/DEFAULT_AGENT_SWAP_AND_HOST_INTERNALS.md`](docs/DEFAULT_AGENT_SWAP_AND_HOST_INTERNALS.md) — 默认核原壳换芯、热挂载与 `v2.43.1` 底层协议实证。
+3. [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) — 开发红线、三目录隔离拓扑与 `64/64` 防回归门禁清单。
+4. [`docs/CROSS_SURFACE_AND_OPS_HANDOFF.md`](docs/CROSS_SURFACE_AND_OPS_HANDOFF.md) — 跨端边界、WebRTC/`ForkConversation` 实证、`233` 基线与派活运维手册。
+5. [`docs/DESIGN.md`](docs/DESIGN.md) — 顶栏状态条、悬浮窗与工作台 `/de-slop` 视觉规范。
+6. [`docs/AGENT_STUDIO_GUIDE.md`](docs/AGENT_STUDIO_GUIDE.md) — 主代理与初始上下文工坊架构与 Windows `~/` 可逆装配机制。
+7. [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) & [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md) — 宿主底层契约、6 大钩子与雷达数学模型。
+8. [`docs/RESEARCH_GEMINI4_AND_COMMUNITY.md`](docs/RESEARCH_GEMINI4_AND_COMMUNITY.md) & [`docs/decisions-injection-radar.md`](docs/decisions-injection-radar.md) — Gemini 4 三道防线调研与 `/grill` 决策记录。
 
 ---
 

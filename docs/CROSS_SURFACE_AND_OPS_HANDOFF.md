@@ -1,7 +1,7 @@
 # 跨端实测边界、托管代理基线与零上下文 AI 接手运维手册
 
-> **最后更新**：2027-01-02 · **适用版本**：`gemini-rp-studio v1.8.1` · **宿主基线**：Google Antigravity `v2.43.1`（Windows / Electron 44.9.1 / Node.js v24.24.0）
-> 本文档沉淀跨端边界、本机托管代理基线与基础运维红线；`v1.6.3`–`v1.8.1` 换芯、中途热挂载、子代理修复与底层逆向全集见姊妹卷 [`DEFAULT_AGENT_SWAP_AND_HOST_INTERNALS.md`](DEFAULT_AGENT_SWAP_AND_HOST_INTERNALS.md)。
+> **最后更新**：2027-01-02 · **适用版本**：`gemini-rp-studio v1.9.6` · **宿主基线**：Google Antigravity `v2.43.1`（Windows / Electron 44.9.1 / Node.js v24.24.0）
+> 本文档沉淀跨端边界、本机托管代理基线与基础运维红线；`v1.6.3`–`v1.9.6` 换芯、中途热挂载、顶栏悬浮窗、子代理修复与底层逆向全集见姊妹卷 [`DEFAULT_AGENT_SWAP_AND_HOST_INTERNALS.md`](DEFAULT_AGENT_SWAP_AND_HOST_INTERNALS.md)。
 
 ---
 
@@ -25,8 +25,12 @@
 | **移动端特有能力** | 完整桌面能力 | 基础查看、发消息与 PWA 推送 | 锁屏推送（`Needs you`/`Finished`）、Android 浮窗气泡（Bubbles）、一键审批、原生 Diff、`browser` 子代理实时画面与接管、`/` 技能菜单、`@` 提及、语音听写 |
 
 ### 3. 跨端使用铁律（对用户与后续迭代）
-- **当前最优跨端姿势（`v1.8.1`）**：在首屏「内核换芯与热挂载」卡片（已移除旧顶栏一键启动栏，工坊 Tab 仍保留兜底启动入口）设置全局默认芯并按需为单对话中途热换核/热挂 MCP 与技能；桌面首句写入的 `customAgentSpec.customAgent` 持久化至服务端，手机端续聊永久保留开局底座（中途热换依赖桌面 CDP，手机续聊不触发）。
+- **当前最优跨端姿势（`v1.9.6`）**：在首屏「内核换芯与热挂载」卡片（已移除旧顶栏一键启动栏，工坊 Tab 仍保留兜底启动入口）设置全局默认芯并按需为单对话中途热换核/热挂 MCP 与技能；桌面首句写入的 `customAgentSpec.customAgent` 持久化至服务端，手机端直接续聊永久保留开局底座（中途热换依赖桌面 CDP，手机续聊不触发）。
 - **规划新功能注意**：若未来要支持“纯手机端一键新开指定自定义主代理会话”，不能依赖移动端加载 Sidecar UI，需查验本机 `ConversationService` 或独立轻量局域网/Tailscale 触发端是否支持绑定主代理参数（截至 `2.43.1`，官方 `conversations` 技能文档中的 `CreateConversation` 公开字段尚未列出 `agent` 参数）。
+
+### 4. 手机 Remote Control 直连链路与 `ForkConversation`（复制对话）二进制实证（2027-01-02）
+- **手机新建对话绕过桌面 CDP**：手机 Remote Control 经 `jetski-webchannel.googleapis.com` → WebRTC `TransportMultiplexer` 直连 Go `language_server.exe`（摘要带 `trajectoryMetadata.remoteControlDetails`），完全不经过 Electron 渲染进程；且服务端 `remoteInputSanitizerInterceptor` 禁止远程 `customAgentSpec`，因此手机发起的首轮不会走换芯，回到电脑续聊时默认仍走非 mixin 提示词裁剪分支（如需完整 `233` 须在面板「本对话独立内核」手动切 `233`）。
+- **`ForkConversation` 不继承默认换芯（`language_server.exe` v2.43.1 实证）**：`(*CascadeManager).ForkConversation`（`0x143a0ed00`）仅调用 `cortex.forkAgentScript` 继承原生 `agentScript`，从不复制 `CortexTrajectoryMetadata.StaticConfig`（偏移 `+0x78`）也不调用 `WithCustomAgentSpec`（仅 `StartCascade` 与 `newAgentConversation` 引用）。结论：在手机端对电脑建好的「默认换芯 `233`」对话执行「复制对话」会退回官方默认代理；**仅直接续聊原对话**保留 `233`（原生 `agentScript` 对话复制可继承，但缺桌面桥接 `/compact`、4 子代理与折叠 ORC）。
 
 ---
 
@@ -66,8 +70,8 @@
 ## 四、接手 AI 实战运维手册（高水位拆解 + 外部派活 + 官方活文档 API）
 
 ### 1. 高水位文件预警与拆解路线（严守 `< 20,480 B` 硬门禁）
-当前全仓 `88` 文件全部 `< 20,480 B`，以下核心文件已逼近上限，**下次新增任何逻辑前必须先拆子模块**：
-- `sidecars/panel/main.mjs`（`20,212 B`）、`sidecars/panel/cdp_agent_bridge.mjs`（`20,123 B`）、`scripts/selftest_radar.mjs`（`19,980 B`）、`sidecars/panel/app.js`（`19,934 B`）、`scripts/selftest_dom_and_http.mjs`（`19,564 B`）。
+当前全仓 `96` 文件全部 `< 20,480 B`，以下核心文件已逼近上限，**下次新增任何逻辑前必须先拆子模块**：
+- `sidecars/panel/cdp_agent_bridge.mjs`（`20,391 B`）、`sidecars/panel/main.mjs`（`20,191 B`）、`sidecars/panel/cdp_default_swap.mjs`（`20,082 B`）、`sidecars/panel/app.js`（`20,019 B`）、`scripts/selftest_radar.mjs`（`19,980 B`）、`sidecars/panel/cdp_topbar_capsule.mjs`（`19,549 B`）。
 - 原高水位的 `radar_classifier.mjs` 已拆出 `radar_helpers.mjs` 降至 `19,149 B`；`cdp_default_swap.mjs` 已拆出 `cdp_default_swap_builder.mjs`；`index.html` 已迁出 `#kernelMountBox` 动态渲染并移除旧 `#pureLauncherBox`。
 
 ### 2. 本机外部子代理（`/team`）高效协作规律

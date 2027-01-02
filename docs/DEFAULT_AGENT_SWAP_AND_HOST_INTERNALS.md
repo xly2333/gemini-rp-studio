@@ -5,12 +5,12 @@
 
 ---
 
-## 一、当前工程快照与未提交状态（接手先看这里）
+## 一、当前工程快照（接手先看这里）
 
-1. **已落盘并同步宿主的最新状态（`v1.9.6`，`64/64` 全绿，待提交/已随 `v1.9.6` 发布）**：
-   - 上一个基线提交为 `4d6e741`（`v1.6.1`）。累计完成 **`v1.6.3`**（自定义主代理双通道补齐）、**`v1.7.1`**（原壳换芯通用双分支引擎）、**`v1.8.1`**（Radar 误报根治 + 多会话中途热换核/MCP&技能热挂载 + AI 自挂载/自动续跑 + ORC `discoveryConfig.agents` 修复）、**`v1.9.0`–`v1.9.2`**（受保护回环桥接 + 顶栏快捷悬浮窗 + 审计加固）与 **`v1.9.3`–`v1.9.6`**（无框分段状态条、按钮下方居中夹紧与全套 `/de-slop` 去 AI 味精修），已同步 **`95`** 个宿主文件并热重载挂载 **`1.9.2-swap.1`** + **`1.9.5-capsule.1`** + **`1.6.3-bridge.2`**。
+1. **已提交推送至 `origin/main`（`2a50eeb`，`v1.9.6`，`64/64` 全绿，96 仓 / 95 宿主一致）**：
+   - 基线提交 `4d6e741`（`v1.6.1`）后，已累计完成并随 `2a50eeb` 推送 **`v1.6.3`**（自定义主代理双通道补齐）、**`v1.7.1`**（原壳换芯通用双分支引擎）、**`v1.8.1`**（Radar 误报根治 + 多会话中途热换核/MCP&技能热挂载 + AI 自挂载/自动续跑 + ORC `discoveryConfig.agents` 修复）、**`v1.9.0`–`v1.9.2`**（受保护回环桥接 + 顶栏快捷悬浮窗 + 审计加固）与 **`v1.9.3`–`v1.9.6`**（无框分段状态条、按钮下方居中夹紧与全套 `/de-slop` 去 AI 味精修），同步 **`95`** 个宿主文件并热重载挂载 **`1.9.2-swap.1`** + **`1.9.5-capsule.1`** + **`1.6.3-bridge.2`**。
 2. **高水位红线预警（严守 `< 20,480 B`，以下文件改前必拆）**：
-   - `sidecars/panel/main.mjs` (`20,212 B`)、`sidecars/panel/cdp_agent_bridge.mjs` (`20,123 B`)、`scripts/selftest_radar.mjs` (`19,980 B`)、`sidecars/panel/app.js` (`19,934 B`)、`scripts/selftest_dom_and_http.mjs` (`19,564 B`)、`scripts/selftest_agent_bridge.mjs` (`19,518 B`)、`sidecars/panel/radar_classifier.mjs` (`19,149 B`)。
+   - `sidecars/panel/cdp_agent_bridge.mjs` (`20,391 B`)、`sidecars/panel/main.mjs` (`20,191 B`)、`sidecars/panel/cdp_default_swap.mjs` (`20,082 B`)、`sidecars/panel/app.js` (`20,019 B`)、`scripts/selftest_radar.mjs` (`19,980 B`)、`sidecars/panel/cdp_topbar_capsule.mjs` (`19,549 B`)。
 
 ---
 
@@ -66,7 +66,7 @@
 ## 三、`v1.6.3`–`v1.8.1` 架构与四类会话自动分流规则
 
 1. **三层链式共存（`cdp_cleaner.mjs` 注入并严格 `destroy()` 还原）**：
-   - `antigravity-zh.mjs` → `cdp_agent_bridge.mjs`（`1.6.3-bridge.2`，自定义 `agentScript`）→ `cdp_default_swap.mjs`（`1.8.0-swap.1`，官方默认主代理 + `swapBundle` 多会话分流）。
+   - `antigravity-zh.mjs` → `cdp_agent_bridge.mjs`（`1.6.3-bridge.2`，自定义 `agentScript`）→ `cdp_default_swap.mjs`（`1.9.2-swap.1`，官方默认主代理 + `swapBundle` 多会话分流），协同 `cdp_topbar_capsule.mjs`（`1.9.5-capsule.1`，无框顶栏状态条与居中悬浮窗）。
 2. **`defaultAgentSwapTarget` + `session_mounts.json` 通用选芯与热挂载**：
    - 全局默认芯 `defaultAgentSwapTarget`（默认 `""`）+ 会话级覆写 `session_mounts.json`（只存 `kernel`/`mcpIds`/`skillIds` 与开关，零凭据）；`mount_compiler.mjs` 白名单编译 `customAgentSpec`、`singleMixinConfig`、`orcMixinConfig`、`discoveryConfig`（含 `agents` 保护）、`mcpToolConfig` 与脱敏快照。
    - **AI 自挂载**：`ctl.mjs mount` 支持 AI 查询/挂载；开启 `aiAutoContinueEnabled` 后由 `cdp_auto_continue.mjs` 在 `IDLE` 时原子核销续跑 ticket（链上限 `2`）。
@@ -115,6 +115,6 @@ agy plugin validate --strict "C:\Users\Administrator\.gemini\config\plugins\gemi
 
 ## 五、交接给下一对话的待办事项（按优先级）
 
-1. **沟通偏好**：用户明确要求**汇报极简、只给重点**，勿堆砌细节或长表。
-2. **`v1.8.1` 新会话实测与提交推送**：请用户新开对话验证折叠 ORC 下 `invoke_subagent` 放行、中途热换核与 MCP/技能热挂载；确认满意后再执行 `git commit` 与 `git push origin main`（当前 `v1.6.3`–`v1.8.1` 仍未提交）。
-3. **可选需求 / 前置拆分**：对话英文标题自动转中文待拍板；修改 `main.mjs`、`cdp_agent_bridge.mjs`、`app.js`、`selftest_radar.mjs`（`19.9–20.2 KB`）前务必先拆模块。
+1. **沟通偏好**：极简大白话汇报，只给重点，不堆砌术语或长表。
+2. **可选增强（待用户拍板）**：① 手机 WebRTC 新建会话（`trajectoryMetadata.remoteControlDetails`）回电脑续聊时自动接管为全局默认芯 `233`；② 对话英文标题自动转中文；③ `floating_bridge.mjs` 去除 iframe URL `?token=` 加固。
+3. **高水位拆解红线**：修改 `cdp_agent_bridge.mjs`、`main.mjs`、`cdp_default_swap.mjs`、`app.js`、`selftest_radar.mjs`、`cdp_topbar_capsule.mjs` 前务必先拆子模块。
