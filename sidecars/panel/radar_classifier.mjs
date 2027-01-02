@@ -3,6 +3,7 @@ import {
   COMPANION_REFUSAL_RE,
   estimateSignedCharsDelta,
   extractTurnSteps,
+  isAbortedStep,
   isMetaPresent,
   resolvePreviousMeta,
 } from './radar_helpers.mjs';
@@ -43,14 +44,7 @@ export function analyzeTrajectoryTurn(
   const steps = Array.isArray(sample.steps) ? sample.steps : [];
   const convId = sample.conversationId || '';
 
-  const recentErrorStep = [...steps]
-    .slice(-4)
-    .find(
-      (s) =>
-        s.type === 'CORTEX_STEP_TYPE_ERROR_MESSAGE' ||
-        s.status === 'CORTEX_STEP_STATUS_ERROR' ||
-        s.status === 'CORTEX_STEP_STATUS_CANCELED'
-    );
+  const recentErrorStep = [...steps].slice(-4).find(isAbortedStep);
 
   if (calls.length === 0) {
     if (recentErrorStep) {
@@ -115,13 +109,7 @@ export function analyzeTrajectoryTurn(
   const hasMedia = userSteps.some((s) => s.hasMedia);
   const hasSystemNotice = turnSteps.some((s) => Boolean(s.isSystemNotice));
   const hasCompanionRefusalPhrase = respSteps.some((s) => s.hasCompanionRefusalPhrase);
-  const isTurnAborted =
-    turnSteps.some(
-      (s) =>
-        s.type === 'CORTEX_STEP_TYPE_ERROR_MESSAGE' ||
-        s.status === 'CORTEX_STEP_STATUS_ERROR' ||
-        s.status === 'CORTEX_STEP_STATUS_CANCELED'
-    ) || trailingErrorSteps.length > 0;
+  const isTurnAborted = turnSteps.some(isAbortedStep) || trailingErrorSteps.length > 0;
 
   const triggeredMonitors = logWindow?.triggeredInTurn || [];
   const sonarTriggered = triggeredMonitors.length > 0;

@@ -31,9 +31,10 @@ import {
   saveEffectiveState,
   setScopeMode,
 } from '../../scripts/session_scope.mjs';
+import { getEffectiveConvMount } from '../../scripts/session_mounts.mjs';
 import { getCachedLaunchableAgents, registerAgentRoutes } from './agent_api.mjs';
+import { createCapsuleController } from './capsule_api.mjs';
 import { CdpCleanerDaemon } from './cdp_cleaner.mjs';
-import { buildCapsuleRuntimeConfig } from './cdp_topbar_capsule_assets.mjs';
 import { createFloatingBridge } from './floating_bridge.mjs';
 import { buildPublicMountsSnapshot, buildSwapRuntimeBundle } from './mount_compiler.mjs';
 import { registerMountRoutes } from './mount_api.mjs';
@@ -66,32 +67,30 @@ app.api = (route, handler, method = 'GET') => {
 };
 const floatingBridge = createFloatingBridge({ pages: bridgePages, apis: bridgeApis });
 
+let radarEngine = null;
+const syncStateToCdp = (st, extra) =>
+  cdpDaemon.syncNow(st.delimiter, st.cdpCleanerEnabled, st.uiDecoratorEnabled, {
+    agentBridgeEnabled: st.customAgentBridgeEnabled,
+    ...(extra || {}),
+  });
+const capsuleCtl = createCapsuleController({
+  floatingBridge,
+  loadState,
+  getDefaultConvId,
+  loadEffectiveState,
+  getEffectiveConvMount,
+  getRadarEngine: () => radarEngine,
+  getCdpStatus: () => cdpDaemon.getStatus(),
+});
 const cdpDaemon = new CdpCleanerDaemon({
   getState: () => loadState(),
   getExtraDelimiters: () => collectActiveDelimiters(),
   getDefaultSwapProfile: () => buildSwapRuntimeBundle(loadState().defaultAgentSwapTarget),
-  getCapsuleConfig: (targetConvId = '') =>
-    buildCapsuleRuntimeConfig({
-      convId: targetConvId || getDefaultConvId(),
-      floatingBridge,
-      loadState,
-      getDefaultConvId,
-      loadEffectiveState,
-      buildPublicMountsSnapshot,
-      radarEngine,
-    }),
+  getCapsuleConfig: (targetConvId = '', opts = {}) => capsuleCtl.buildConfig(targetConvId, opts),
+  onTargetObserved: capsuleCtl.onTargetObserved,
   pollIntervalMs: 3000,
 });
-const radarEngine = new RadarEngine({
-  onMitigated: async (nextState) => {
-    await cdpDaemon.syncNow(
-      nextState.delimiter,
-      nextState.cdpCleanerEnabled,
-      nextState.uiDecoratorEnabled,
-      { agentBridgeEnabled: nextState.customAgentBridgeEnabled }
-    );
-  },
-});
+radarEngine = new RadarEngine({ onMitigated: async (nextState) => syncStateToCdp(nextState) });
 
 function readAsset(filename) {
   return readFileSync(path.join(PANEL_DIR, filename), 'utf8');
@@ -195,11 +194,7 @@ app.api(
     const convId = resolveRequestConvId(req, queryPayload);
     const state = loadEffectiveState(convId);
     if (cdpDaemon.getStatus().portStatus === 'idle') {
-      void cdpDaemon
-        .syncNow(state.delimiter, state.cdpCleanerEnabled, state.uiDecoratorEnabled, {
-          agentBridgeEnabled: state.customAgentBridgeEnabled,
-        })
-        .catch(() => {});
+      void syncStateToCdp(state).catch(() => {});
     }
     if (radarEngine.getSnapshot(convId).updatedAt === 0) {
       void radarEngine.refreshLive(convId).catch(() => {});
@@ -242,12 +237,7 @@ app.api(
         prev.customAgentBridgeEnabled !== next.customAgentBridgeEnabled ||
         prev.defaultAgentSwapTarget !== next.defaultAgentSwapTarget
       ) {
-        await cdpDaemon.syncNow(
-          next.delimiter,
-          next.cdpCleanerEnabled,
-          next.uiDecoratorEnabled,
-          { agentBridgeEnabled: next.customAgentBridgeEnabled }
-        );
+        await syncStateToCdp(next);
         synced = true;
       }
       return jsonResponse(buildStateSnapshot(convId, synced ? null : next));
@@ -277,9 +267,7 @@ app.api(
         return jsonResponse({ ok: false, error: '无效的作用域模式 (session|global)' }, 400);
       }
       const next = setScopeMode(nextMode, convId);
-      await cdpDaemon.syncNow(next.delimiter, next.cdpCleanerEnabled, next.uiDecoratorEnabled, {
-        agentBridgeEnabled: next.customAgentBridgeEnabled,
-      });
+      await syncStateToCdp(next);
       return jsonResponse(buildStateSnapshot(convId, null));
     } catch (err) {
       return jsonResponse(
@@ -425,12 +413,7 @@ app.api(
       }
       if (action === 'import') {
         const { state } = importSessionPreset(convId, payload.preset);
-        await cdpDaemon.syncNow(
-          state.delimiter,
-          state.cdpCleanerEnabled,
-          state.uiDecoratorEnabled,
-          { agentBridgeEnabled: state.customAgentBridgeEnabled }
-        );
+        await syncStateToCdp(state);
         return jsonResponse(buildStateSnapshot(convId, null));
       }
       return jsonResponse({ ok: false, error: `未知的预设操作: ${action}` }, 400);
@@ -455,12 +438,7 @@ app.api(
     try {
       const convId = resolveRequestConvId(req, parsed.payload);
       const state = loadEffectiveState(convId);
-      await cdpDaemon.syncNow(
-        state.delimiter,
-        state.cdpCleanerEnabled,
-        state.uiDecoratorEnabled,
-        { force: true, agentBridgeEnabled: state.customAgentBridgeEnabled, invalidateBridgeCache: true }
-      );
+      await syncStateToCdp(state, { force: true, invalidateBridgeCache: true });
       return jsonResponse(buildStateSnapshot(convId, null));
     } catch (err) {
       return jsonResponse(
@@ -479,13 +457,7 @@ registerAgentRoutes(app, {
   resolveRequestConvId,
   buildStateSnapshot,
   onAgentChanged: () => {
-    const st = loadState();
-    void cdpDaemon
-      .syncNow(st.delimiter, st.cdpCleanerEnabled, st.uiDecoratorEnabled, {
-        agentBridgeEnabled: st.customAgentBridgeEnabled,
-        invalidateBridgeCache: true,
-      })
-      .catch(() => {});
+    void syncStateToCdp(loadState(), { invalidateBridgeCache: true }).catch(() => {});
   },
 });
 
@@ -520,6 +492,7 @@ app.api(
     try {
       const convId = resolveRequestConvId(req, parsed.payload);
       await radarEngine.refreshLive(convId, { force: true });
+      void cdpDaemon.syncNow().catch(() => {});
       return jsonResponse(buildStateSnapshot(convId));
     } catch (err) {
       return jsonResponse({ ok: false, error: err?.message || '雷达扫描失败' }, 500);
@@ -580,9 +553,7 @@ app.api(
         return jsonResponse({ ok: false, error: '当前雷达状态无需执行对冲动作' }, 400);
       }
       const next = saveEffectiveState(targetConv, (s) => plan.applyPatch(s));
-      await cdpDaemon.syncNow(next.delimiter, next.cdpCleanerEnabled, next.uiDecoratorEnabled, {
-        agentBridgeEnabled: next.customAgentBridgeEnabled,
-      });
+      await syncStateToCdp(next);
       if (typeof radarEngine.markMitigated === 'function') {
         radarEngine.markMitigated(targetConv, snap.stepIdx, snap.signal, plan.actionSummary);
       }
@@ -594,6 +565,7 @@ app.api(
   'POST'
 );
 
+capsuleCtl.registerRoutes(app, { isTrustedSidecarRequest, safeParseBody, jsonResponse });
 registerMountRoutes(app, {
   isTrustedSidecarRequest,
   safeParseBody,
@@ -602,13 +574,7 @@ registerMountRoutes(app, {
   cdpDaemon,
   buildStateSnapshot,
 });
-
 void floatingBridge.start().catch(() => {});
 cdpDaemon.start();
-const radarTimer = setInterval(() => {
-  if (cdpDaemon.getStatus().portStatus === 'active') {
-    void radarEngine.refreshLive(getDefaultConvId()).catch(() => {});
-  }
-}, 4000);
-radarTimer.unref?.();
+capsuleCtl.startRadarTimer(4000);
 app.run();

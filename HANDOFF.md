@@ -1,6 +1,6 @@
 # Gemini RP Studio 交接与零上下文 AI 接手台账 (`HANDOFF.md`)
 
-> **最后更新**：2027-01-02 · **版本**：`v1.9.6`（`96` 仓文件 / 同步 `95` 宿主文件；悬停卡片与悬浮窗均按顶栏按钮中心正下方居中并避让侧栏夹紧（实测 `deltaCenter = 0px`）；完成全套 `/de-slop` 去 AI 味精修（服务端注入 `data-floating="1"` 消灭双标题、壳层底色对齐、全界面字号 `>= 12px`、去中英括号双写与装饰 emoji），规范沉淀至 `docs/DESIGN.md`；**`64/64`** 自检全绿且已反证）。
+> **最后更新**：2027-01-02 · **版本**：`v1.9.7`（`98` 仓文件 / 同步 `97` 宿主文件；顶栏状态条 `1.9.7-capsule.1` 升级为毫秒级对话切换实时同步（2.6–4.6 ms），新增受控白名单 Origin `POST /api/capsule` 零扫盘快路径、新对话防串台与防滞后 CDP 推送闪回；风控雷达新增 `isAbortedStep()` 根治 `ASK_QUESTION`/工具步取消误报断尾；**`67/67`** 自检全绿）。
 > **接手首读顺序**：① 本文件 `HANDOFF.md` → ② [`docs/DEFAULT_AGENT_SWAP_AND_HOST_INTERNALS.md`](docs/DEFAULT_AGENT_SWAP_AND_HOST_INTERNALS.md)（`v1.6.3`–`v1.8.1` 全量底层实证、动态热挂载与实战工作流）→ ③ [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) → ④ [`docs/CROSS_SURFACE_AND_OPS_HANDOFF.md`](docs/CROSS_SURFACE_AND_OPS_HANDOFF.md) → ⑤ [`docs/AGENT_STUDIO_GUIDE.md`](docs/AGENT_STUDIO_GUIDE.md) → ⑥ [`docs/HOST_CONTRACTS_AND_ARCHITECTURE.md`](docs/HOST_CONTRACTS_AND_ARCHITECTURE.md) → ⑦ [`docs/RADAR_AND_HOOKS_REFERENCE.md`](docs/RADAR_AND_HOOKS_REFERENCE.md)。
 
 ---
@@ -11,7 +11,7 @@
    - 本仓库根目录即 Antigravity 原生插件包（含 `plugin.json`）。根目录放 `AGENTS.md` 会被 `agy plugin validate --strict` 判为警告失败；放入 `rules/AGENTS.md` 则会作为全局常驻规则注入用户所有开发会话，破坏 `Tech` 模式 **0 Token 零打扰**承诺。开发规约统一写在 [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md)。
 2. **20 KB (`20,480 B`) 单文件硬门禁与当前水位分布**：
    - 全仓文件受 `.git/hooks/pre-commit`（拦截 `>=20480 B`、UTF-8 BOM、CRLF 与凭证前缀）与 `scripts/selftest.mjs` 双重校验，必须为 **无 BOM UTF-8 + 纯 LF (`\n`) + `< 20,480 B`**，且禁建 `.github/workflows/`（本机静默 PAT 无 `workflow` scope）。
-   - 当前最高水位（`96` 仓文件全部 `< 20,480 B`）：`sidecars/panel/cdp_agent_bridge.mjs` (`20,391 B`)、`sidecars/panel/main.mjs` (`20,191 B`)、`sidecars/panel/cdp_default_swap.mjs` (`20,082 B`)、`sidecars/panel/app.js` (`20,019 B`)、`scripts/selftest_radar.mjs` (`19,980 B`)、`sidecars/panel/cdp_topbar_capsule.mjs` (`19,549 B`)；后续扩充前务必先拆新模块。
+   - 当前最高水位（`98` 仓文件全部 `< 20,480 B`）：`sidecars/panel/cdp_agent_bridge.mjs` (`20,391 B`)、`sidecars/panel/cdp_default_swap.mjs` (`20,082 B`)、`sidecars/panel/app.js` (`20,019 B`)、`scripts/selftest_radar.mjs` (`19,980 B`)、`sidecars/panel/cdp_cleaner.mjs` (`19,816 B`)、`sidecars/panel/cdp_topbar_capsule.mjs` (`19,808 B`)（`main.mjs` 已拆降至 `19,281 B`）；后续扩充前务必先拆新模块。
 3. **三目录拓扑与测试物理隔离**：
    - 改代码在工作区 `D:\AI\workspaces\gemini-rp-studio`；改完必须运行 `node ./scripts/sync_host.mjs` 原子镜像同步至宿主目录 `C:\Users\Administrator\.gemini\config\plugins\gemini-rp-studio`；
    - 用户真实运行数据位于外部 `C:\Users\Administrator\.gemini\antigravity\plugin_data\gemini-rp-studio\`（`state.json`、`conv_states.json`、`session_mounts.json`、`sessions.json`、`lore.json`、`custom_agents.json`、`radar_secret.json`、`prompts/`）；**任何测试必须显式设置 `RP_STUDIO_DATA_DIR=<临时目录>`，严禁触碰正式 `PLUGIN_DATA`**。
@@ -35,14 +35,14 @@
 | `scripts/{session_mounts,ctl_mount,ctl}.mjs` | 多会话动态换核/MCP/技能挂载存储与终端/AI 自挂载 CLI（`mount list/status/kernel/add/remove/clear/hint/auto-continue`） | `session_mounts.json` 仅存 ID 与开关（零凭据）、LRU **`200`**、`pendingNewConv` TTL **`30min`**、`autoContinue` 原子核销且连续上限 **`2`** |
 | `sidecars/panel/{http_security,main,mount_api,cdp_agent_launcher}.mjs` | `sidecar_sdk` 右侧面板 HTTP/API 服务、防跨站/413 校验、`GET/POST /api/mounts` 与工坊页 CDP 导航器 | `parseBody` 上限 `<= 128 KB`（抛 `413`）；挂载 API 严格校验白名单且仅返回脱敏快照 |
 | `sidecars/panel/{dom_cleaner,dom_decorator,cdp_cleaner,cdp_agent_bridge,default_swap_profile,mount_compiler,cdp_default_swap_builder,cdp_default_swap,cdp_auto_continue,swap_ui}.mjs/.js` | 流式 `@@` 隐身 v3 + 卡片美化 v1 + 自定义主代理桥接器 + 官方默认主代理换芯/动态热换/MCP&技能热挂载引擎（`1.9.2-swap.1`）+ 自动续跑消费者 | MCP 热挂走 `customizationDiscoveryConfig` + `toolConfig.mcp` + `{ builtinName: 'mcp_servers' }`（禁在 `tools` 手写 `call_mcp_tool`）；含 `invoke_subagent` 的内核始终附带 `discoveryConfig.agents` |
-| `sidecars/panel/{floating_bridge,cdp_topbar_capsule,cdp_topbar_capsule_assets}.mjs` + `docs/DESIGN.md` | 受保护回环悬浮桥、无框 28px 顶栏状态条（`1.9.5-capsule.1`）、按按钮中心正下方居中夹紧悬停卡/悬浮窗、服务端注入 `data-floating="1"` 消双标题与 `/de-slop` 视觉规范 | 悬浮窗宽 `460px`、`deltaCenter = 0px`、全界面字号 `>= 12px`、零装饰 emoji |
+| `sidecars/panel/{floating_bridge,capsule_api,cdp_topbar_capsule,cdp_topbar_capsule_runtime,cdp_topbar_capsule_assets}.mjs` + `docs/DESIGN.md` | 受保护回环悬浮桥、零扫盘 `POST /api/capsule`、无框 28px 顶栏状态条（`1.9.7-capsule.1`）主动路由监听/双阶段拉取/防闪回、按钮下方居中悬浮窗与 `/de-slop` 规范 | 切对话实测 **2.6–4.6 ms**；`/api/capsule` 仅放行已登记宿主 Origin 并剥离 `bridgeOrigin`/`bridgeToken`；宽 `460px`、`deltaCenter = 0px` |
 | `sidecars/panel/radar_log_scanner.mjs` | 第一层雷达：`language_server.log` 与 CLI 日志 `StringDecoder` 流式尾扫 | `nextRemainder <= 64 KB`、`bigint` 精确 `ino`、清理失效游标与 `pendingThreadModels` TTL、2s 合并同 monitor `llm_eval`+`runner_finished` 保留 `reason` |
 | `sidecars/panel/radar_secret.mjs` | 可选免费 AI Studio Key `0600` 原子隔离存储与 `:countTokens` | 可打印 ASCII 正则校验、并发单飞合并、真 LRU `128` 条、失败短 TTL 负缓存（4xx 60s / 超时 30s）、外网 `1.5s` 超时无缝回退 |
-| `sidecars/panel/{radar_helpers,radar_classifier,radar_probe,radar_engine}.mjs` | 第二层雷达：步进差分、辅助函数、浏览器探针沙箱（含 `task_notification`/`agentMessage` 识别）与自动对冲调度器 | 豁免后台系统通知 (`isSystemNotice`) 与中途换核 `sysChars` 跳变 (`>=180 chars`)；仅 `api_live`/`api_cached` 精确模式 |
+| `sidecars/panel/{radar_helpers,radar_classifier,radar_probe,radar_engine}.mjs` | 第二层雷达：步进差分、`isAbortedStep()` 精准中断过滤、探针沙箱（含 `task_notification`/`agentMessage`）与自动对冲调度器 | 仅将 `ERROR_MESSAGE` 与 `PLANNER_RESPONSE`/`USER_INPUT` 取消/报错判为断尾；豁免 `ASK_QUESTION`/工具步取消、系统通知与换核 `sysChars` 跳变 |
 | `sidecars/panel/{index.html,styles.css,app.js,radar_ui.js,workbench_ui.js}` | 四档 `@container` 自适应四标签工作台（已移除旧 `#pureLauncherBox`，`#kernelMountBox` 独立置于首屏「工作流模式」正下方） | 含 `loreDirty` 防轮询清草稿、`applySeq` 防乱序、`light-dark()` 令牌及 14 词库在线微调 |
 | `scripts/{context_catalog,context_inventory,agent_context_attach,agent_markdown,agent_factory}.mjs` | 初始上下文脱敏盘点、路径白名单安全校验、Windows `~/` + 可逆托管内联与 `~/.gemini/config/agents/*.md` 工厂 | `rules`/`skills`/`hooks` 严守 `inventory` 白名单与防符号链接读盘；`yamlScalar` 严格引号防破坏/篡改凭据；磁盘托管标记权威防覆盖外部代理；`excludeDefaultComponents: true` 下 `skills` 存 `# rp-studio-skills` 注释消宿主日志噪音 |
 | `sidecars/panel/{agent_api,agent_inventory_ui,agent_form_ui,agent_studio_ui,agent_studio.css}` | 第 4 标签页「主代理工坊 + 初始上下文全景」、热挂载芯片样式与 REST 接口 | 暴露 `getCachedLaunchableAgents`（1.5s TTL）；未知 `action` 返 `400`；删代理固定 `selectedId` + 二次确认 |
-| `scripts/{selftest,selftest_dom_and_http,selftest_radar,selftest_agents,selftest_v160,selftest_v161,selftest_agent_bridge,selftest_default_swap,selftest_v180,selftest_v182,selftest_v190,selftest_v195_ui,sync_host}.mjs` | 零依赖 **`64/64`** 正反向自检套件与 **`95`** 文件差异原子镜像同步器（严格末写 `hooks.json`/`plugin.json`） | 强制使用临时隔离目录，含 `v1.6.0`–`v1.9.6` 全套回归、`agy plugin validate --strict` 校验与宿主违禁残留清理 |
+| `scripts/{selftest,selftest_dom_and_http,selftest_radar,selftest_agents,selftest_v160,selftest_v161,selftest_agent_bridge,selftest_default_swap,selftest_v180,selftest_v182,selftest_v190,selftest_v195_ui,sync_host}.mjs` | 零依赖 **`67/67`** 正反向自检套件与 **`97`** 文件差异原子镜像同步器（严格末写 `hooks.json`/`plugin.json`） | 强制使用临时隔离目录，含 `v1.6.0`–`v1.9.7` 全套回归、`agy plugin validate --strict` 校验与宿主违禁残留清理 |
 
 ---
 
@@ -66,7 +66,8 @@
 | `v1.6.3` | 新增 CDP 双通道自定义主代理补齐桥接器 `sidecars/panel/cdp_agent_bridge.mjs`（WebSocket `/connect-websocket` + Fetch 双通道）与宿主级开关 `customAgentBridgeEnabled`，为自定义 Markdown 主代理补齐内置 `/compact` 与按 `invoke_subagent` 门控的内置子代理（`44/44` 自检全绿） |
 | `v1.7.1` | 官方默认主代理「原壳换芯」通用双分支引擎（`default_swap_profile.mjs`、`cdp_default_swap.mjs`、`swap_ui.js`）+ 面板自由选芯下拉框 `defaultAgentSwapTarget`（**`51/51`** 全绿） |
 | `v1.8.1` | 根治 Radar `#74` 后台系统通知/换核 `sysChars` 误报（`radar_helpers.mjs`）；实装多会话中途热换核、MCP/技能实时热挂载、`ctl.mjs mount` AI 自挂载与可选自动续跑队列（`session_mounts.mjs`、`mount_compiler.mjs`、`mount_api.mjs`、`cdp_default_swap_builder.mjs`、`cdp_default_swap.mjs` `1.8.0-swap.1`、`cdp_auto_continue.mjs`、`ctl_mount.mjs`）；修复 `declarativeMixinConfig` 下始终附带 `discoveryConfig.agents` 根治 ORC 内置子代理被拒；移除旧 `#pureLauncherBox` 并将 `#kernelMountBox` 上移至首屏「工作流模式」正下方；**`57/57`** 自检全绿 |
-| `v1.9.0–v1.9.6` (`2a50eeb`, 当前) | 非主线 `StartCascade`（含侧边提问）防误换芯修复（`1.9.2-swap.1`）；新增受保护回环桥接悬浮窗（`floating_bridge.mjs`）、无框 28px 顶栏状态条（`cdp_topbar_capsule.mjs` `1.9.5-capsule.1`）；悬停卡与悬浮窗均按顶栏按钮中心正下方居中并避让侧栏夹紧（`deltaCenter = 0px`）；服务端注入 `data-floating="1"` 消灭双标题与全套 `/de-slop` 精修（`docs/DESIGN.md`）；**`64/64`** 自检全绿 |
+| `v1.9.0–v1.9.6` (`2a50eeb` / `8d84860`) | 非主线 `StartCascade`（含侧边提问）防误换芯修复（`1.9.2-swap.1`）；新增受保护回环桥接悬浮窗（`floating_bridge.mjs`）、无框 28px 顶栏状态条（`cdp_topbar_capsule.mjs` `1.9.5-capsule.1`）；按钮下方居中夹紧（`deltaCenter = 0px`）、服务端注入 `data-floating="1"` 消双标题与 `/de-slop` 精修（`docs/DESIGN.md`）；**`64/64`** 自检全绿 |
+| `v1.9.7` (当前) | 拆出 `capsule_api.mjs` 与 `cdp_topbar_capsule_runtime.mjs`：顶栏胶囊 `1.9.7-capsule.1` 监听 `history`/`popstate`/焦点/DOM 切对话即拉受控白名单 `POST /api/capsule`（零扫盘、剥离凭据、新对话 `""` 不串台、竞态与滞后推送防闪回，实测 **2.6–4.6 ms**），雷达定时扫描改跟当前活跃会话；`radar_helpers.mjs` 新增 `isAbortedStep()` 修复 `ASK_QUESTION`/工具步 `CANCELED` 误报断尾（实测 `#333` 已归入 `tool_or_skill_exempt`）；**`67/67`** 自检全绿 |
 
 ---
 

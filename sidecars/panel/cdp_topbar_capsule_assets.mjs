@@ -46,6 +46,8 @@ export const PORTAL_STYLE_TEXT = `
   iframe { -webkit-app-region:no-drag;app-region:no-drag;flex:1;width:100%;border:0;background:var(--p-bg); }
 `;
 
+import { capsuleRuntimeFactory } from './cdp_topbar_capsule_runtime.mjs';
+
 export const DEFAULT_CAPSULE_ASSETS = {
   capCss: CAPSULE_STYLE_TEXT,
   portalCss: PORTAL_STYLE_TEXT,
@@ -61,7 +63,7 @@ export function sanitizeCapsuleConfig(config = null) {
     : mcpCount + skillCount;
   const rawSpacer = Number(config.spacerMode || 0);
   const spacerMode = Number.isFinite(rawSpacer) ? Math.max(0, Math.min(3, Math.floor(rawSpacer))) : 0;
-  return {
+  const out = {
     bridgeOrigin: String(config.bridgeOrigin || ''),
     bridgeToken: String(config.bridgeToken || ''),
     profile: String(config.profile || 'tech'),
@@ -74,31 +76,52 @@ export function sanitizeCapsuleConfig(config = null) {
     radarSignal: String(config.radarSignal || '').slice(0, 40),
     radarLabel: String(config.radarLabel || '').slice(0, 60),
   };
+  if (typeof config.convId === 'string') {
+    out.convId = config.convId.trim();
+  }
+  return out;
 }
 
 export function buildCapsuleRuntimeConfig({
   convId = '',
+  explicitConv = false,
+  includeBridge = true,
   floatingBridge,
   loadState,
   getDefaultConvId,
   loadEffectiveState,
-  buildPublicMountsSnapshot,
+  getEffectiveConvMount = null,
+  buildPublicMountsSnapshot = null,
   radarEngine,
 }) {
-  const info = floatingBridge?.getInfo?.() || null;
   const gState = loadState();
-  const targetConv = String(convId || '').trim() || getDefaultConvId();
+  const targetConv = explicitConv
+    ? String(convId || '').trim()
+    : String(convId || '').trim() || getDefaultConvId();
   const eff = loadEffectiveState(targetConv);
-  const mounts = buildPublicMountsSnapshot(targetConv, gState.defaultAgentSwapTarget);
-  const mcpCount = mounts.mountedMcpIds?.length || 0;
-  const skillCount = mounts.mountedSkillIds?.length || 0;
-  const radar = radarEngine?.getSnapshot?.(targetConv) || null;
-  return sanitizeCapsuleConfig({
-    bridgeOrigin: info?.origin || '',
-    bridgeToken: info?.token || '',
+  const safeGlobal = String(gState.defaultAgentSwapTarget || '').trim();
+  let kernel = safeGlobal;
+  let mcpCount = 0;
+  let skillCount = 0;
+  if (typeof getEffectiveConvMount === 'function') {
+    const conv = getEffectiveConvMount(targetConv) || {};
+    kernel = conv.kernel === 'off' ? 'off' : conv.kernel || safeGlobal || '';
+    mcpCount = Array.isArray(conv.mcpIds) ? conv.mcpIds.length : 0;
+    skillCount = Array.isArray(conv.skillIds) ? conv.skillIds.length : 0;
+  } else if (typeof buildPublicMountsSnapshot === 'function') {
+    const mounts = buildPublicMountsSnapshot(targetConv, gState.defaultAgentSwapTarget);
+    kernel = mounts.effectiveKernel || safeGlobal || '';
+    mcpCount = mounts.mountedMcpIds?.length || 0;
+    skillCount = mounts.mountedSkillIds?.length || 0;
+  }
+  const radar = targetConv ? radarEngine?.getSnapshot?.(targetConv) || null : null;
+  const cfg = sanitizeCapsuleConfig({
+    convId: targetConv,
+    bridgeOrigin: includeBridge ? floatingBridge?.getInfo?.()?.origin || '' : '',
+    bridgeToken: includeBridge ? floatingBridge?.getInfo?.()?.token || '' : '',
     profile: eff.profile || 'tech',
     spacerMode: eff.spacerMode || 0,
-    kernel: mounts.effectiveKernel || gState.defaultAgentSwapTarget || '',
+    kernel,
     mcpCount,
     skillCount,
     mountCount: mcpCount + skillCount,
@@ -106,6 +129,11 @@ export function buildCapsuleRuntimeConfig({
     radarSignal: radar?.signal || '',
     radarLabel: radar?.label || '',
   });
+  if (!includeBridge && cfg) {
+    delete cfg.bridgeOrigin;
+    delete cfg.bridgeToken;
+  }
+  return cfg;
 }
 
 export function capsuleLayoutHelpers(w, doc) {
@@ -114,6 +142,69 @@ export function capsuleLayoutHelpers(w, doc) {
       const r = el?.getBoundingClientRect?.();
       return r && r.width > 0 && r.height > 0 ? r : null;
     } catch { return null; }
+  };
+  const extractCid = () => {
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const isExtView = /[?&]extension(?:View|Variant)=/i.test(String(w.location?.search || ''));
+    const m = String(w.location?.pathname || '').match(/^\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:\/|$)/i);
+    const pathId = m && uuidRe.test(m[1]) ? m[1] : '';
+    if (!isExtView && pathId) return pathId;
+    try {
+      const views = doc.querySelectorAll?.('[data-testid="conversation-view"][data-cascade-id]') || [];
+      const activeEl = doc.activeElement || null;
+      const selectedRow = doc.querySelector?.('[data-testid^="conversation-row-"][data-selected="true"][data-cascade-id]');
+      const selectedId = String(selectedRow?.getAttribute?.('data-cascade-id') || '').trim();
+      const visibleIds = [];
+      let focusedId = '';
+      for (const el of views) {
+        const cid = String(el?.getAttribute?.('data-cascade-id') || '').trim();
+        if (!uuidRe.test(cid) || el?.hasAttribute?.('hidden')) continue;
+        if (typeof el?.getBoundingClientRect === 'function') {
+          const r = el.getBoundingClientRect();
+          if (r && r.width <= 0 && r.height <= 0) continue;
+        }
+        visibleIds.push(cid);
+        if (activeEl && el?.contains?.(activeEl)) focusedId = cid;
+      }
+      if (focusedId) return focusedId;
+      if (selectedId && uuidRe.test(selectedId) && visibleIds.some((id) => id.toLowerCase() === selectedId.toLowerCase())) {
+        return selectedId;
+      }
+      if (visibleIds.length > 0) return visibleIds[0];
+    } catch {}
+    return '';
+  };
+  const detectDark = () => {
+    const cls = `${doc.body?.className || ''} ${doc.documentElement?.className || ''}`.toLowerCase();
+    if (cls.includes('light')) return false;
+    if (cls.includes('dark')) return true;
+    try { return Boolean(w.matchMedia?.('(prefers-color-scheme: dark)').matches); } catch { return true; }
+  };
+  const buildFrameUrl = (bridgeOrigin, bridgeToken, cid) => {
+    if (!bridgeOrigin || !bridgeToken) return '';
+    try {
+      const u = new URL(bridgeOrigin);
+      if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+      if (u.hostname !== '127.0.0.1' && u.hostname !== 'localhost' && u.hostname !== '[::1]') return '';
+      u.pathname = '/';
+      u.search = '';
+      u.searchParams.set('token', bridgeToken);
+      u.searchParams.set('floating', '1');
+      if (cid) u.searchParams.set('conversationId', cid);
+      return u.toString();
+    } catch { return ''; }
+  };
+  const modeLabel = (profile) => (profile === 'rp_full' ? 'RP 完整' : profile === 'rp_lite' ? 'RP 轻度' : 'Tech 开发');
+  const modeShort = (profile) => (profile === 'rp_full' ? 'RP 全' : profile === 'rp_lite' ? 'RP 轻' : 'Tech');
+  const alertShort = (sig) => {
+    if (sig === 'jailbreak_701') return '+701';
+    if (sig === 'jailbreak_419') return '+419';
+    if (sig === 'companion_55') return '+55';
+    if (sig === 'sonar_triggered') return 'Sonar';
+    if (sig === 'stream_cutoff') return '断尾';
+    if (sig === 'hard_input_block') return '拦截';
+    if (sig === 'thinking_quota_exhausted') return '思考满';
+    return '告警';
   };
   const positionBox = (el, capEl, wantW, applyHeight = true) => {
     if (!el) return;
@@ -199,10 +290,10 @@ export function capsuleLayoutHelpers(w, doc) {
     }
     return false;
   };
-  return { validRect, positionBox, mountToTopbar };
+  return { validRect, positionBox, mountToTopbar, extractCid, detectDark, buildFrameUrl, modeLabel, modeShort, alertShort };
 }
 
 export function buildClientTopbarCapsuleScriptWithFn(coreFn, config = null) {
   const safe = sanitizeCapsuleConfig(config);
-  return `(${coreFn.toString()})(globalThis, ${JSON.stringify(safe)}, ${JSON.stringify(DEFAULT_CAPSULE_ASSETS)}, ${capsuleLayoutHelpers.toString()})`;
+  return `(${coreFn.toString()})(globalThis, ${JSON.stringify(safe)}, ${JSON.stringify(DEFAULT_CAPSULE_ASSETS)}, ${capsuleLayoutHelpers.toString()}, ${capsuleRuntimeFactory.toString()})`;
 }

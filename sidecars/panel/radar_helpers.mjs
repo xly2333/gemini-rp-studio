@@ -11,6 +11,24 @@ export function estimateSignedCharsDelta(charDiff) {
   return (n >= 0 ? 1 : -1) * Math.round(Math.abs(n) / 3.8);
 }
 
+const ABORT_SENSITIVE_STEP_TYPES = new Set([
+  'CORTEX_STEP_TYPE_PLANNER_RESPONSE',
+  'CORTEX_STEP_TYPE_USER_INPUT',
+  'CORTEX_STEP_TYPE_ERROR_MESSAGE',
+  '',
+]);
+
+export function isAbortedStep(step) {
+  if (!step || typeof step !== 'object') return false;
+  const t = String(step.type || '').trim();
+  if (t === 'CORTEX_STEP_TYPE_ERROR_MESSAGE') return true;
+  if (!ABORT_SENSITIVE_STEP_TYPES.has(t)) return false;
+  return (
+    step.status === 'CORTEX_STEP_STATUS_ERROR' ||
+    step.status === 'CORTEX_STEP_STATUS_CANCELED'
+  );
+}
+
 export function isMetaPresent(call) {
   if (!call || typeof call !== 'object') return false;
   return Boolean(

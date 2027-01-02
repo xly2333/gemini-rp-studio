@@ -1,12 +1,12 @@
 # Gemini RP Studio (`gemini-rp-studio`)
 
 [![Antigravity Plugin](https://img.shields.io/badge/Antigravity-Native%20Plugin-4f46e5.svg)](#)
-[![Version](https://img.shields.io/badge/Version-v1.9.6-0ea5e9.svg)](#)
+[![Version](https://img.shields.io/badge/Version-v1.9.7-0ea5e9.svg)](#)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 
-> **中文** · Google Antigravity 原生创作隔离、**默认主代理原壳换芯与热挂载**、**主代理与初始上下文工坊**及双层风控雷达套件（`v1.9.6`）：零全局规则纯净扮演主代理（`rp-pure` 首轮仅 **`~450t`**）、官方默认主代理双分支换芯与单对话中途热换核/MCP&技能热挂载、无框 28px 顶栏状态条与按钮下方居中悬浮窗、三态工作流单会话隔离、`Carbon/Neon` 双文风、0–3 档中文插桩、`PreInvocation` 差量钩子、CDP 隐身 v3 + 卡片美化 v1 及双层 `Injection Radar`（**`64/64`** 自检全绿）。
+> **中文** · Google Antigravity 原生创作隔离、**默认主代理原壳换芯与热挂载**、**主代理与初始上下文工坊**及双层风控雷达套件（`v1.9.7`）：零全局规则纯净扮演主代理（`rp-pure` 首轮仅 **`~450t`**）、官方默认主代理双分支换芯与单对话中途热换核/MCP&技能热挂载、毫秒级实时同步的无框 28px 顶栏状态条与按钮下方居中悬浮窗、三态工作流单会话隔离、`Carbon/Neon` 双文风、0–3 档中文插桩、`PreInvocation` 差量钩子、CDP 隐身 v3 + 卡片美化 v1 及双层 `Injection Radar`（**`67/67`** 自检全绿）。
 >
-> **English** · Native Antigravity workflow isolation, **default-agent kernel swap & hot-mount**, **Primary Agent & Context Studio**, borderless topbar status bar with centered floating popover, and Dual-Layer `Injection Radar` (`v1.9.6`, **64/64** self-tests green). Features `rp-pure` (~450t), dual-branch swap (single-model + folded Orchestrator), runtime MCP/skills hot-mounting, tri-state session isolation, `Carbon/Neon` dual prose, 4-level CJK spacer, delta `PreInvocation` hook, and CDP cleaner v3.
+> **English** · Native Antigravity workflow isolation, **default-agent kernel swap & hot-mount**, **Primary Agent & Context Studio**, real-time borderless topbar status bar with centered floating popover, and Dual-Layer `Injection Radar` (`v1.9.7`, **67/67** self-tests green). Features `rp-pure` (~450t), dual-branch swap (single-model + folded Orchestrator), runtime MCP/skills hot-mounting, tri-state session isolation, `Carbon/Neon` dual prose, 4-level CJK spacer, delta `PreInvocation` hook, and CDP cleaner v3.
 
 ---
 
@@ -58,18 +58,18 @@
 - **第一层（宿主本地日志捕获）**：`StringDecoder` 多字节安全尾扫 `language_server.log`，按当前步时间窗捕获 `sir_flash_lite`、`severe_internal_risks_agy`（Sonar）与 `agy_tool_safety` 事件，杜绝多窗口串台。
 - **第二层（账单步进差分 + 多模态/跨轮工具/切模型豁免 + 自动对冲）**：同源对比相邻轮次真实云端输入账单 $\Delta P$ 与净新增量（精确扣除 `prev.outputTokens` 含思考结转、按会话记忆真实 `systemPromptChars`/`toolsCount` 规避宿主历史裁剪、跨轮覆盖 `prev.stepIndices` 工具步并自动豁免跨模型切换、后台系统通知、`sysChars` 跳变与图片多模态 `media_exempt`；支持可选免费 AI Studio Key `:countTokens` 精确校准，密钥 `0o600` 隔离），展示近 10 轮残差历史条并在非 `Tech` 模式下按单会话单步去重自动对冲。
 
-### 9. 默认核原壳换芯、中途热挂载与顶栏快捷悬浮窗（`v1.7`–`v1.9.6`）
+### 9. 默认核原壳换芯、中途热挂载与顶栏实时悬浮窗（`v1.7`–`v1.9.7`）
 - **通用双分支换芯**：面板任选全局默认芯（如 `233`），新官方对话自动注入精简 `customAgent` 底座并保留 `/compact` 与 4 内置子代理；切折叠 `Orchestrator` 时仅补回 `enter_plan_mode`/`exit_plan_mode` 与 `plan_execute_protocol`（12 工具双阶段，零多余 7 工具）。
 - **单对话中途热换核与热挂载**：支持为当前会话独立换核并实时挂载/卸载 MCP 与技能（`session_mounts.json` 零凭据），同时提供 `ctl.mjs mount` AI 自挂载与可选自动续跑队列。
-- **无框顶栏状态条与居中悬浮窗**：桌面顶栏注入 28px 无框分段状态条（`1.9.5-capsule.1`），悬停显示速览卡、点击在按钮正下方居中展开 `460px` 悬浮窗（避让侧栏夹紧，服务端注入 `data-floating="1"` 消灭双标题，遵循 `docs/DESIGN.md`）。
+- **实时同步顶栏状态条与居中悬浮窗**：28px 无框状态条（`1.9.7-capsule.1`）主动监听路由切换并走受控白名单零凭据 `POST /api/capsule` 快路径（实测 **2.6–4.6 ms**，新对话防串台、防过期推送闪回），点击居中展开 `460px` 悬浮窗（`docs/DESIGN.md`）；雷达同步修复 `ASK_QUESTION`/工具步取消误报断尾。
 
 ---
 
-## 目录结构（`96` 仓文件 / 全部 `< 20 KB`）
+## 目录结构（`98` 仓文件 / 全部 `< 20 KB`）
 
 ```text
 gemini-rp-studio/
-├── plugin.json                              # 插件清单 (v1.9.6)
+├── plugin.json                              # 插件清单 (v1.9.7)
 ├── hooks.json                               # 根目录 PreInvocation 钩子配置
 ├── HANDOFF.md                               # 版本交接、踩坑台账与运维手册
 ├── docs/
@@ -98,14 +98,15 @@ gemini-rp-studio/
 │   ├── agent_context_attach.mjs             # Windows ~/ 路径、CommonMark H1 降级、防冲突托管块与安全 yamlScalar
 │   ├── agent_markdown.mjs                   # agents/*.md YAML 渲染/去 BOM 解析与 frontmatter 托管标记校验
 │   ├── agent_factory.mjs                    # 路径白名单校验、~/.gemini/config/agents/*.md 工厂与 CRUD
-│   ├── selftest*.mjs                        # 零依赖 64/64 全量正反向自检套件
-│   ├── sync_host.mjs                        # 工作区 -> 宿主目录 95 文件差异原子同步（末写 plugin.json 防重载竞态）
+│   ├── selftest*.mjs                        # 零依赖 67/67 全量正反向自检套件
+│   ├── sync_host.mjs                        # 工作区 -> 宿主目录 97 文件差异原子同步（末写 plugin.json 防重载竞态）
 │   ├── enable_cdp_shortcut.ps1              # Windows UTF-8 快捷方式开启/撤销调试端口脚本
 │   └── patch_asar_fallback.mjs              # Node 24 兼容锁定版 @electron/asar 可选离线补丁脚本
 └── sidecars/panel/                          # 右侧原生 Sidecar 工作台、CDP 守护与双层雷达
-    ├── sidecar.json / main.mjs / http_security.mjs / cdp_agent_launcher.mjs
-    ├── cdp_cleaner.mjs / dom_cleaner.mjs / dom_decorator.mjs
-    ├── radar_log_scanner.mjs / radar_secret.mjs / radar_classifier.mjs / radar_probe.mjs / radar_engine.mjs
+    ├── sidecar.json / main.mjs / http_security.mjs / capsule_api.mjs / floating_bridge.mjs
+    ├── cdp_cleaner.mjs / dom_cleaner.mjs / dom_decorator.mjs / cdp_agent_launcher.mjs
+    ├── cdp_topbar_capsule.mjs / cdp_topbar_capsule_runtime.mjs / cdp_topbar_capsule_assets.mjs
+    ├── radar_log_scanner.mjs / radar_secret.mjs / radar_helpers.mjs / radar_classifier.mjs / radar_probe.mjs / radar_engine.mjs
     ├── agent_api.mjs / agent_inventory_ui.js / agent_form_ui.js / agent_studio_ui.js / agent_studio.css
     └── index.html / styles.css / app.js / radar_ui.js / workbench_ui.js
 ```
@@ -164,7 +165,7 @@ node ./scripts/ctl.mjs reset [--all]
 node ./scripts/ctl.mjs export [preset.json]
 node ./scripts/ctl.mjs import <preset.json>
 
-# 零依赖 64/64 全量防回归自检（隔离临时目录，绝不触碰正式数据）
+# 零依赖 67/67 全量防回归自检（隔离临时目录，绝不触碰正式数据）
 node ./scripts/selftest.mjs
 
 # 工作区同步至本机宿主插件目录并校验 SHA-256 一致性
@@ -183,7 +184,7 @@ agy plugin validate --strict .
 
 1. [`HANDOFF.md`](HANDOFF.md) — 零上下文接手 5 条铁律、`<20 KB` 文件水位、全模块职责总表与验收闭环命令。
 2. [`docs/DEFAULT_AGENT_SWAP_AND_HOST_INTERNALS.md`](docs/DEFAULT_AGENT_SWAP_AND_HOST_INTERNALS.md) — 默认核原壳换芯、热挂载与 `v2.43.1` 底层协议实证。
-3. [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) — 开发红线、三目录隔离拓扑与 `64/64` 防回归门禁清单。
+3. [`docs/ENGINEERING_RULES.md`](docs/ENGINEERING_RULES.md) — 开发红线、三目录隔离拓扑与 `67/67` 防回归门禁清单。
 4. [`docs/CROSS_SURFACE_AND_OPS_HANDOFF.md`](docs/CROSS_SURFACE_AND_OPS_HANDOFF.md) — 跨端边界、WebRTC/`ForkConversation` 实证、`233` 基线与派活运维手册。
 5. [`docs/DESIGN.md`](docs/DESIGN.md) — 顶栏状态条、悬浮窗与工作台 `/de-slop` 视觉规范。
 6. [`docs/AGENT_STUDIO_GUIDE.md`](docs/AGENT_STUDIO_GUIDE.md) — 主代理与初始上下文工坊架构与 Windows `~/` 可逆装配机制。

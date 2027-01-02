@@ -135,16 +135,21 @@ export function createMockCapsuleWin() {
   doc.body.appendChild(topbar);
   doc.querySelector = () => null;
   doc.querySelectorAll = (sel) => (sel === '[data-testid="pane-titlebar-toolbar"]' ? [topbar] : []);
+  const loc = { pathname: '/c/11111111-2222-3333-4444-555555555555', search: '' };
+  const origPushState = function (_st, _t, url) { if (url) loc.pathname = String(url).split('?')[0]; };
+  const origReplaceState = function (_st, _t, url) { if (url) loc.pathname = String(url).split('?')[0]; };
+  const history = { pushState: origPushState, replaceState: origReplaceState };
   const win = {
     innerWidth: 1707,
     innerHeight: 1066,
-    location: { pathname: '/c/11111111-2222-3333-4444-555555555555' },
+    location: loc,
+    history,
     document: doc,
     addEventListener(t, fn) { if (!winListeners.has(t)) winListeners.set(t, new Set()); winListeners.get(t).add(fn); },
     removeEventListener(t, fn) { winListeners.get(t)?.delete(fn); },
     dispatchResize() { for (const fn of winListeners.get('resize') || []) fn(); },
   };
-  return { win, doc, topbar, umCap, winListeners, docListeners };
+  return { win, doc, topbar, umCap, winListeners, docListeners, history, origPushState, origReplaceState };
 }
 
 export async function runCenteringAndDeslopChecks(check) {
@@ -212,6 +217,60 @@ export async function runCenteringAndDeslopChecks(check) {
     assert.equal(win.__rpStudioTopbarCapsule.destroy(), true);
     assert.equal(winListeners.get('resize')?.size || 0, 0);
     assert.equal(docListeners.get('pointerdown')?.size || 0, 0);
+  });
+
+  await check('2b. cdp_topbar_capsule：history 切换即时拉取、竞态丢弃旧响应、防滞后 CDP 覆盖与完全清理', async () => {
+    const cidA = '11111111-2222-3333-4444-555555555555';
+    const cidB = '22222222-2222-3333-4444-555555555555';
+    const cidC = '33333333-2222-3333-4444-555555555555';
+    const { win, winListeners, docListeners, history, origPushState, origReplaceState } = createMockCapsuleWin();
+    const calls = [];
+    const resolvers = new Map();
+    win.fetch = (url, init) => {
+      const body = JSON.parse(init?.body || '{}');
+      calls.push({ url, body });
+      return new Promise((resolve) => { resolvers.set(body.conversationId, resolve); });
+    };
+    win.AbortController = AbortController;
+    installTopbarCapsuleInWindow(win, {
+      convId: cidA,
+      bridgeOrigin: 'http://127.0.0.1:12345',
+      bridgeToken: 'tok123',
+      profile: 'tech',
+      kernel: '233',
+      mountCount: 0,
+    });
+    history.pushState(null, '', `/c/${cidB}`);
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].body.conversationId, cidB);
+
+    history.pushState(null, '', `/c/${cidC}`);
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(calls.length, 2);
+    assert.equal(calls[1].body.conversationId, cidC);
+
+    resolvers.get(cidC)({ ok: true, json: async () => ({ ok: true, radarStale: false, capsule: { convId: cidC, profile: 'rp_full', kernel: 'rp-pure', mountCount: 3 } }) });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(win.__rpStudioTopbarCapsule.getStats().profile, 'rp_full');
+    assert.equal(win.__rpStudioTopbarCapsule.getStats().kernel, 'rp-pure');
+
+    resolvers.get(cidB)({ ok: true, json: async () => ({ ok: true, radarStale: false, capsule: { convId: cidB, profile: 'rp_lite', kernel: 'old-b', mountCount: 1 } }) });
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(win.__rpStudioTopbarCapsule.getStats().profile, 'rp_full');
+    assert.equal(win.__rpStudioTopbarCapsule.getStats().kernel, 'rp-pure');
+
+    const staleRes = win.__rpStudioTopbarCapsule.update({ convId: cidA, bridgeOrigin: 'http://127.0.0.1:12345', bridgeToken: 'tok123', profile: 'tech', kernel: 'stale-a' });
+    assert.equal(staleRes.staleSkipped, true);
+    assert.equal(win.__rpStudioTopbarCapsule.getStats().profile, 'rp_full');
+    assert.equal(win.__rpStudioTopbarCapsule.getStats().kernel, 'rp-pure');
+
+    assert.equal(win.__rpStudioTopbarCapsule.destroy(), true);
+    assert.equal(history.pushState, origPushState);
+    assert.equal(history.replaceState, origReplaceState);
+    for (const set of [...winListeners.values(), ...docListeners.values()]) {
+      assert.equal(set.size, 0);
+    }
   });
 
   await check('4. de-slop 门禁：最小字号 >= 12px、无装饰性 emoji 与 floating 去双标题', () => {

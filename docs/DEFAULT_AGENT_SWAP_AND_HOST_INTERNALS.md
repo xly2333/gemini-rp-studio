@@ -1,16 +1,16 @@
 # 官方默认主代理「原壳换芯」、Antigravity 底层实证与实战工作流全量交接卷
 
-> **最后更新**：2027-01-02 · **适用版本**：`gemini-rp-studio v1.9.6` · **宿主基线**：Google Antigravity `v2.43.1`（Windows / Electron 44.9.1 / Node.js v24.24.0）
+> **最后更新**：2027-01-02 · **适用版本**：`gemini-rp-studio v1.9.7` · **宿主基线**：Google Antigravity `v2.43.1`（Windows / Electron 44.9.1 / Node.js v24.24.0）
 > 本文档沉淀 Antigravity `v2.43.1` 底层协议真相、`v1.6.3`–`v1.8.1` 核心实现、动态热挂载契约、排坑与待办，供零上下文接手 AI 直接推进。
 
 ---
 
 ## 一、当前工程快照（接手先看这里）
 
-1. **已提交推送至 `origin/main`（`2a50eeb`，`v1.9.6`，`64/64` 全绿，96 仓 / 95 宿主一致）**：
-   - 基线提交 `4d6e741`（`v1.6.1`）后，已累计完成并随 `2a50eeb` 推送 **`v1.6.3`**（自定义主代理双通道补齐）、**`v1.7.1`**（原壳换芯通用双分支引擎）、**`v1.8.1`**（Radar 误报根治 + 多会话中途热换核/MCP&技能热挂载 + AI 自挂载/自动续跑 + ORC `discoveryConfig.agents` 修复）、**`v1.9.0`–`v1.9.2`**（受保护回环桥接 + 顶栏快捷悬浮窗 + 审计加固）与 **`v1.9.3`–`v1.9.6`**（无框分段状态条、按钮下方居中夹紧与全套 `/de-slop` 去 AI 味精修），同步 **`95`** 个宿主文件并热重载挂载 **`1.9.2-swap.1`** + **`1.9.5-capsule.1`** + **`1.6.3-bridge.2`**。
+1. **已推进至 `v1.9.7`（`67/67` 全绿，98 仓 / 97 宿主一致；前基线 `2a50eeb` / `8d84860`）**：
+   - 完成 **`v1.6.3`**（自定义主代理双通道补齐）、**`v1.7.1`**（原壳换芯通用双分支引擎）、**`v1.8.1`**（Radar 误报根治 + 多会话中途热换核/MCP&技能热挂载 + AI 自挂载/自动续跑 + ORC `discoveryConfig.agents` 修复）、**`v1.9.0`–`v1.9.6`**（受保护回环桥接、无框 28px 顶栏状态条与按钮下方居中悬浮窗 + `/de-slop` 精修），以及 **`v1.9.7`**（`1.9.7-capsule.1` 毫秒级切对话实时同步、受控白名单 Origin 零凭据 `POST /api/capsule` 快路径与 `isAbortedStep()` 根治 `ASK_QUESTION`/工具步取消误报断尾），同步 **`97`** 个宿主文件并热重载挂载 **`1.9.2-swap.1`** + **`1.9.7-capsule.1`** + **`1.6.3-bridge.2`**。
 2. **高水位红线预警（严守 `< 20,480 B`，以下文件改前必拆）**：
-   - `sidecars/panel/cdp_agent_bridge.mjs` (`20,391 B`)、`sidecars/panel/main.mjs` (`20,191 B`)、`sidecars/panel/cdp_default_swap.mjs` (`20,082 B`)、`sidecars/panel/app.js` (`20,019 B`)、`scripts/selftest_radar.mjs` (`19,980 B`)、`sidecars/panel/cdp_topbar_capsule.mjs` (`19,549 B`)。
+   - `sidecars/panel/cdp_agent_bridge.mjs` (`20,391 B`)、`sidecars/panel/cdp_default_swap.mjs` (`20,082 B`)、`sidecars/panel/app.js` (`20,019 B`)、`scripts/selftest_radar.mjs` (`19,980 B`)、`sidecars/panel/cdp_cleaner.mjs` (`19,816 B`)、`sidecars/panel/cdp_topbar_capsule.mjs` (`19,808 B`)（`main.mjs` 已拆降至 `19,281 B`）。
 
 ---
 
@@ -66,7 +66,7 @@
 ## 三、`v1.6.3`–`v1.8.1` 架构与四类会话自动分流规则
 
 1. **三层链式共存（`cdp_cleaner.mjs` 注入并严格 `destroy()` 还原）**：
-   - `antigravity-zh.mjs` → `cdp_agent_bridge.mjs`（`1.6.3-bridge.2`，自定义 `agentScript`）→ `cdp_default_swap.mjs`（`1.9.2-swap.1`，官方默认主代理 + `swapBundle` 多会话分流），协同 `cdp_topbar_capsule.mjs`（`1.9.5-capsule.1`，无框顶栏状态条与居中悬浮窗）。
+   - `antigravity-zh.mjs` → `cdp_agent_bridge.mjs`（`1.6.3-bridge.2`，自定义 `agentScript`）→ `cdp_default_swap.mjs`（`1.9.2-swap.1`，官方默认主代理 + `swapBundle` 多会话分流），协同 `cdp_topbar_capsule.mjs`（`1.9.7-capsule.1`，毫秒级实时同步顶栏状态条与居中悬浮窗）。
 2. **`defaultAgentSwapTarget` + `session_mounts.json` 通用选芯与热挂载**：
    - 全局默认芯 `defaultAgentSwapTarget`（默认 `""`）+ 会话级覆写 `session_mounts.json`（只存 `kernel`/`mcpIds`/`skillIds` 与开关，零凭据）；`mount_compiler.mjs` 白名单编译 `customAgentSpec`、`singleMixinConfig`、`orcMixinConfig`、`discoveryConfig`（含 `agents` 保护）、`mcpToolConfig` 与脱敏快照。
    - **AI 自挂载**：`ctl.mjs mount` 支持 AI 查询/挂载；开启 `aiAutoContinueEnabled` 后由 `cdp_auto_continue.mjs` 在 `IDLE` 时原子核销续跑 ticket（链上限 `2`）。

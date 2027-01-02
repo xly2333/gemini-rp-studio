@@ -1,7 +1,7 @@
 # 跨端实测边界、托管代理基线与零上下文 AI 接手运维手册
 
-> **最后更新**：2027-01-02 · **适用版本**：`gemini-rp-studio v1.9.6` · **宿主基线**：Google Antigravity `v2.43.1`（Windows / Electron 44.9.1 / Node.js v24.24.0）
-> 本文档沉淀跨端边界、本机托管代理基线与基础运维红线；`v1.6.3`–`v1.9.6` 换芯、中途热挂载、顶栏悬浮窗、子代理修复与底层逆向全集见姊妹卷 [`DEFAULT_AGENT_SWAP_AND_HOST_INTERNALS.md`](DEFAULT_AGENT_SWAP_AND_HOST_INTERNALS.md)。
+> **最后更新**：2027-01-02 · **适用版本**：`gemini-rp-studio v1.9.7` · **宿主基线**：Google Antigravity `v2.43.1`（Windows / Electron 44.9.1 / Node.js v24.24.0）
+> 本文档沉淀跨端边界、本机托管代理基线与基础运维红线；`v1.6.3`–`v1.9.7` 换芯、中途热挂载、顶栏实时悬浮窗、子代理修复与底层逆向全集见姊妹卷 [`DEFAULT_AGENT_SWAP_AND_HOST_INTERNALS.md`](DEFAULT_AGENT_SWAP_AND_HOST_INTERNALS.md)。
 
 ---
 
@@ -25,7 +25,7 @@
 | **移动端特有能力** | 完整桌面能力 | 基础查看、发消息与 PWA 推送 | 锁屏推送（`Needs you`/`Finished`）、Android 浮窗气泡（Bubbles）、一键审批、原生 Diff、`browser` 子代理实时画面与接管、`/` 技能菜单、`@` 提及、语音听写 |
 
 ### 3. 跨端使用铁律（对用户与后续迭代）
-- **当前最优跨端姿势（`v1.9.6`）**：在首屏「内核换芯与热挂载」卡片（已移除旧顶栏一键启动栏，工坊 Tab 仍保留兜底启动入口）设置全局默认芯并按需为单对话中途热换核/热挂 MCP 与技能；桌面首句写入的 `customAgentSpec.customAgent` 持久化至服务端，手机端直接续聊永久保留开局底座（中途热换依赖桌面 CDP，手机续聊不触发）。
+- **当前最优跨端姿势（`v1.9.7`）**：在首屏「内核换芯与热挂载」卡片（已移除旧顶栏一键启动栏，工坊 Tab 仍保留兜底启动入口）设置全局默认芯并按需为单对话中途热换核/热挂 MCP 与技能；桌面首句写入的 `customAgentSpec.customAgent` 持久化至服务端，手机端直接续聊永久保留开局底座（中途热换依赖桌面 CDP，手机续聊不触发）。
 - **规划新功能注意**：若未来要支持“纯手机端一键新开指定自定义主代理会话”，不能依赖移动端加载 Sidecar UI，需查验本机 `ConversationService` 或独立轻量局域网/Tailscale 触发端是否支持绑定主代理参数（截至 `2.43.1`，官方 `conversations` 技能文档中的 `CreateConversation` 公开字段尚未列出 `agent` 参数）。
 
 ### 4. 手机 Remote Control 直连链路与 `ForkConversation`（复制对话）二进制实证（2027-01-02）
@@ -71,7 +71,7 @@
 
 ### 1. 高水位文件预警与拆解路线（严守 `< 20,480 B` 硬门禁）
 当前全仓 `96` 文件全部 `< 20,480 B`，以下核心文件已逼近上限，**下次新增任何逻辑前必须先拆子模块**：
-- `sidecars/panel/cdp_agent_bridge.mjs`（`20,391 B`）、`sidecars/panel/main.mjs`（`20,191 B`）、`sidecars/panel/cdp_default_swap.mjs`（`20,082 B`）、`sidecars/panel/app.js`（`20,019 B`）、`scripts/selftest_radar.mjs`（`19,980 B`）、`sidecars/panel/cdp_topbar_capsule.mjs`（`19,549 B`）。
+- `sidecars/panel/cdp_agent_bridge.mjs`（`20,391 B`）、`sidecars/panel/cdp_default_swap.mjs`（`20,082 B`）、`sidecars/panel/app.js`（`20,019 B`）、`scripts/selftest_radar.mjs`（`19,980 B`）、`sidecars/panel/cdp_cleaner.mjs`（`19,816 B`）、`sidecars/panel/cdp_topbar_capsule.mjs`（`19,808 B`）。
 - 原高水位的 `radar_classifier.mjs` 已拆出 `radar_helpers.mjs` 降至 `19,149 B`；`cdp_default_swap.mjs` 已拆出 `cdp_default_swap_builder.mjs`；`index.html` 已迁出 `#kernelMountBox` 动态渲染并移除旧 `#pureLauncherBox`。
 
 ### 2. 本机外部子代理（`/team`）高效协作规律

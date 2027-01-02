@@ -10,11 +10,12 @@ import {
   buildClientTopbarCapsuleScriptWithFn,
   capsuleLayoutHelpers,
 } from './cdp_topbar_capsule_assets.mjs';
+import { capsuleRuntimeFactory } from './cdp_topbar_capsule_runtime.mjs';
 
-export const TOPBAR_CAPSULE_VERSION = '1.9.5-capsule.1';
+export const TOPBAR_CAPSULE_VERSION = '1.9.7-capsule.1';
 
-function installTopbarCapsuleInWindowCore(win, initialConfig = null, assets = null, layoutFactory = null) {
-  const VERSION = '1.9.5-capsule.1';
+function installTopbarCapsuleInWindowCore(win, initialConfig = null, assets = null, layoutFactory = null, runtimeFactory = null) {
+  const VERSION = '1.9.7-capsule.1';
   const CAP_ID = 'rp-studio-topbar-capsule';
   const PORTAL_ID = 'rp-studio-floating-portal';
   const w = win && typeof win === 'object' ? win : typeof globalThis !== 'undefined' ? globalThis : null;
@@ -27,14 +28,15 @@ function installTopbarCapsuleInWindowCore(win, initialConfig = null, assets = nu
 
   const capCss = String(assets?.capCss || '');
   const portalCss = String(assets?.portalCss || '');
-  if (typeof layoutFactory !== 'function') return { skipped: 'missing_layout' };
-  const { positionBox, mountToTopbar } = layoutFactory(w, doc);
+  if (typeof layoutFactory !== 'function' || typeof runtimeFactory !== 'function') return { skipped: 'missing_layout' };
+  const { positionBox, mountToTopbar, extractCid, detectDark, buildFrameUrl, modeLabel, modeShort, alertShort } = layoutFactory(w, doc);
   const normCfg = (c) => {
     const mcpCount = Math.max(0, Number(c?.mcpCount || 0));
     const skillCount = Math.max(0, Number(c?.skillCount || 0));
     const rawMount = Number(c?.mountCount);
     const rawSpacer = Number(c?.spacerMode || 0);
     return {
+      convId: typeof c?.convId === 'string' ? c.convId.trim() : '',
       bridgeOrigin: String(c?.bridgeOrigin || '').trim(),
       bridgeToken: String(c?.bridgeToken || '').trim(),
       profile: String(c?.profile || 'tech').trim(),
@@ -66,55 +68,6 @@ function installTopbarCapsuleInWindowCore(win, initialConfig = null, assets = nu
   let reattachTimer = null;
   let hoverShowTimer = null;
   let hoverHideTimer = null;
-
-  const extractCid = () => {
-    const m = String(w.location?.pathname || '').match(/^\/c\/([0-9a-f-]{36})(?:\/|$)/i);
-    if (m) return m[1];
-    try {
-      const v = doc.querySelector?.('[data-testid="conversation-view"][data-cascade-id]');
-      return String(v?.getAttribute?.('data-cascade-id') || '').trim();
-    } catch { return ''; }
-  };
-  const detectDark = () => {
-    const cls = `${doc.body?.className || ''} ${doc.documentElement?.className || ''}`.toLowerCase();
-    if (cls.includes('light')) return false;
-    if (cls.includes('dark')) return true;
-    try { return Boolean(w.matchMedia?.('(prefers-color-scheme: dark)').matches); } catch { return true; }
-  };
-  const buildFrameUrl = (cid) => {
-    if (!cfg.bridgeOrigin || !cfg.bridgeToken) return '';
-    try {
-      const u = new URL(cfg.bridgeOrigin);
-      if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
-      if (u.hostname !== '127.0.0.1' && u.hostname !== 'localhost' && u.hostname !== '[::1]') return '';
-      u.pathname = '/';
-      u.search = '';
-      u.searchParams.set('token', cfg.bridgeToken);
-      u.searchParams.set('floating', '1');
-      if (cid) u.searchParams.set('conversationId', cid);
-      return u.toString();
-    } catch { return ''; }
-  };
-  const modeLabel = (profile) => {
-    if (profile === 'rp_full') return 'RP 完整';
-    if (profile === 'rp_lite') return 'RP 轻度';
-    return 'Tech 开发';
-  };
-  const modeShort = (profile) => {
-    if (profile === 'rp_full') return 'RP 全';
-    if (profile === 'rp_lite') return 'RP 轻';
-    return 'Tech';
-  };
-  const alertShort = (sig) => {
-    if (sig === 'jailbreak_701') return '+701';
-    if (sig === 'jailbreak_419') return '+419';
-    if (sig === 'companion_55') return '+55';
-    if (sig === 'sonar_triggered') return 'Sonar';
-    if (sig === 'stream_cutoff') return '断尾';
-    if (sig === 'hard_input_block') return '拦截';
-    if (sig === 'thinking_quota_exhausted') return '思考满';
-    return '告警';
-  };
 
   let capHost = null;
   let capBtn = null;
@@ -250,7 +203,7 @@ function installTopbarCapsuleInWindowCore(win, initialConfig = null, assets = nu
   const syncIframe = (forceReload = false) => {
     if (!iframeEl || !open) return;
     const nextCid = extractCid();
-    const url = buildFrameUrl(nextCid);
+    const url = buildFrameUrl(cfg.bridgeOrigin, cfg.bridgeToken, nextCid);
     if (!url) return;
     const originPrefix = `${cfg.bridgeOrigin.replace(/\/+$/, '')}/`;
     if (forceReload || !iframeEl.src || nextCid !== lastUrlCid || !iframeEl.src.startsWith(originPrefix)) {
@@ -433,14 +386,35 @@ function installTopbarCapsuleInWindowCore(win, initialConfig = null, assets = nu
     }
   };
 
+  const rt = runtimeFactory(w, doc, {
+    extractCid,
+    getCfg: () => cfg,
+    setCfg: (v) => { cfg = v; },
+    normCfg,
+    isRetired: () => retired,
+    isOpen: () => open,
+    isTipVisible: () => tipVisible,
+    renderCapText,
+    positionTip,
+    syncIframe,
+  });
+
   doc.addEventListener('keydown', onKeyDown);
   doc.addEventListener('pointerdown', onPointerDownCapture, true);
   w.addEventListener('resize', onResize);
+  rt.attach();
 
   const observer =
     typeof w.MutationObserver === 'function'
-      ? new w.MutationObserver(() => {
-          if (retired || reattachTimer) return;
+      ? new w.MutationObserver((records) => {
+          if (retired) return;
+          const selfOnly = Array.isArray(records) && records.length > 0 && records.every((r) => {
+            const t = r?.target;
+            return t && ((capHost && (t === capHost || capHost.contains?.(t))) || (portalHost && (t === portalHost || portalHost.contains?.(t))));
+          });
+          if (selfOnly) return;
+          rt.scheduleRouteCheck(false);
+          if (reattachTimer) return;
           reattachTimer = setTimeout(() => {
             reattachTimer = null;
             if (!doc.getElementById(CAP_ID)) mountCapsule();
@@ -454,17 +428,35 @@ function installTopbarCapsuleInWindowCore(win, initialConfig = null, assets = nu
           }, 120);
         })
       : null;
-  try { observer?.observe(doc.body, { childList: true, subtree: true }); } catch {}
+  try { observer?.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-cascade-id', 'data-selected', 'hidden'] }); } catch {}
 
   createPortal();
   mountCapsule();
+  if (cfg.convId && cfg.convId.toLowerCase() !== rt.getActiveRouteCid().toLowerCase()) {
+    void rt.pullCapsule(rt.getActiveRouteCid());
+  }
 
   const api = {
     version: VERSION,
     get retired() { return retired; },
     get open() { return open; },
     update(nextCfg) {
-      cfg = normCfg(nextCfg);
+      const nextOrigin = String(nextCfg?.bridgeOrigin || '').trim();
+      const nextToken = String(nextCfg?.bridgeToken || '').trim();
+      if (nextOrigin) cfg.bridgeOrigin = nextOrigin;
+      if (nextToken) cfg.bridgeToken = nextToken;
+      const liveCid = extractCid();
+      const hasTaggedCid = Boolean(nextCfg && typeof nextCfg.convId === 'string');
+      if (hasTaggedCid && nextCfg.convId.trim().toLowerCase() !== liveCid.toLowerCase()) {
+        mountCapsule();
+        rt.setActiveRouteCid(liveCid);
+        void rt.pullCapsule(liveCid);
+        if (open) { positionPanel(); syncIframe(false); }
+        else if (tipVisible) positionTip();
+        return { mounted: Boolean(doc.getElementById(CAP_ID)), open, wide, tipVisible, profile: cfg.profile, kernel: cfg.kernel, staleSkipped: true };
+      }
+      rt.setActiveRouteCid(liveCid);
+      cfg = normCfg({ ...nextCfg, bridgeOrigin: cfg.bridgeOrigin, bridgeToken: cfg.bridgeToken });
       mountCapsule();
       renderCapText();
       if (open) {
@@ -489,6 +481,7 @@ function installTopbarCapsuleInWindowCore(win, initialConfig = null, assets = nu
         wide,
         tipVisible,
         hasBridge: Boolean(cfg.bridgeOrigin && cfg.bridgeToken),
+        convId: rt.getActiveRouteCid(),
         profile: cfg.profile,
         kernel: cfg.kernel,
         mountCount: cfg.mountCount,
@@ -497,6 +490,7 @@ function installTopbarCapsuleInWindowCore(win, initialConfig = null, assets = nu
     destroy() {
       if (retired) return false;
       retired = true;
+      rt.detach();
       clearHoverTimers();
       if (reattachTimer) { clearTimeout(reattachTimer); reattachTimer = null; }
       try { observer?.disconnect(); } catch {}
@@ -513,8 +507,14 @@ function installTopbarCapsuleInWindowCore(win, initialConfig = null, assets = nu
   return { status: 'installed', version: VERSION, state: api.getStats() };
 }
 
-export function installTopbarCapsuleInWindow(win, initialConfig = null, assets = DEFAULT_CAPSULE_ASSETS, layoutFactory = capsuleLayoutHelpers) {
-  return installTopbarCapsuleInWindowCore(win, initialConfig, assets, layoutFactory);
+export function installTopbarCapsuleInWindow(
+  win,
+  initialConfig = null,
+  assets = DEFAULT_CAPSULE_ASSETS,
+  layoutFactory = capsuleLayoutHelpers,
+  runtimeFactory = capsuleRuntimeFactory
+) {
+  return installTopbarCapsuleInWindowCore(win, initialConfig, assets, layoutFactory, runtimeFactory);
 }
 
 export function buildClientTopbarCapsuleScript(config = null) {

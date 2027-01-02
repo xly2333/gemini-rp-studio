@@ -254,12 +254,14 @@ export class CdpCleanerDaemon {
     getExtraDelimiters = null,
     getDefaultSwapProfile = null,
     getCapsuleConfig = null,
+    onTargetObserved = null,
     pollIntervalMs = 3000,
   } = {}) {
     this.getState = getState;
     this.getExtraDelimiters = getExtraDelimiters;
     this.getDefaultSwapProfile = getDefaultSwapProfile;
     this.getCapsuleConfig = getCapsuleConfig;
+    this.onTargetObserved = onTargetObserved;
     this.pollIntervalMs = pollIntervalMs;
     this.timer = null;
     this.syncInFlight = null;
@@ -499,7 +501,7 @@ export class CdpCleanerDaemon {
         typeof this.getDefaultSwapProfile === 'function' ? this.getDefaultSwapProfile() : null;
       const swapCall = buildClientDefaultSwapScript(swapProfile);
       const baseScript = `(() => { const c = ${cleanerCall}; if (c && c.skipped) return c; const d = ${decoratorCall}; const b = ${bridgeCall}; const s = ${swapCall};`;
-      const defaultCapCfg = typeof this.getCapsuleConfig === 'function' ? this.getCapsuleConfig('') : null;
+      const defaultCapCfg = typeof this.getCapsuleConfig === 'function' ? this.getCapsuleConfig('', { explicitConv: true }) : null;
       const defaultCapCall = defaultCapCfg ? buildClientTopbarCapsuleScript(defaultCapCfg) : 'null';
       const urlConvRe = /\/c\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i;
       const activeTargets = [];
@@ -516,10 +518,16 @@ export class CdpCleanerDaemon {
       await Promise.all(
         candidates.map(async (target) => {
           try {
-            const mCid = urlConvRe.exec(String(target.url || ''));
+            const targetUrl = String(target.url || '');
+            let targetOrigin = '';
+            try { targetOrigin = new URL(targetUrl).origin; } catch {}
+            const mCid = urlConvRe.exec(targetUrl);
             const tCid = mCid ? mCid[1] : '';
+            if (typeof this.onTargetObserved === 'function') {
+              try { this.onTargetObserved({ origin: targetOrigin, convId: tCid }); } catch {}
+            }
             const capCall = tCid && typeof this.getCapsuleConfig === 'function'
-              ? (() => { const cfg = this.getCapsuleConfig(tCid); return cfg ? buildClientTopbarCapsuleScript(cfg) : 'null'; })()
+              ? (() => { const cfg = this.getCapsuleConfig(tCid, { explicitConv: true }); return cfg ? buildClientTopbarCapsuleScript(cfg) : 'null'; })()
               : defaultCapCall;
             const script = `${baseScript} const k = ${capCall}; return { cleaner: c, decorator: d, bridge: b, swap: s, capsule: k }; })()`;
             const evalRes = await evaluateOverCdpWebSocket(
